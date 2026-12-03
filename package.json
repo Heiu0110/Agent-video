@@ -7,7 +7,9 @@
     "studio": "remotion studio src/index.ts",
     "typecheck": "tsc --noEmit",
     "compositions": "remotion compositions src/index.ts",
-    "render:demo": "remotion render src/index.ts FoundationDemo output/foundation-demo.mp4 --codec=h264"
+    "render:demo": "remotion render src/index.ts FoundationDemo output/foundation-demo.mp4 --codec=h264",
+    "orchestrator:fixture": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/orchestrator/cli.ts",
+    "test:orchestrator": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/orchestrator/runtime.test.ts"
   },
   "dependencies": {
     "react": "19.2.0",
