@@ -1,0 +1,14 @@
+node_modules/
+/output/
+.cache/
+.npm-cache/
+*.tsbuildinfo
+npm-debug.log*
+.env
+.env.*
+.aws/
+credentials.json
+credentials/
+secrets/
+*.pem
+*.key

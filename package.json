@@ -1,0 +1,27 @@
+{
+  "name": "agent-video",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "compositions": "remotion compositions src/index.ts",
+    "render:demo": "remotion render src/index.ts FoundationDemo output/foundation-demo.mp4 --codec=h264"
+  },
+  "dependencies": {
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@remotion/cli": "4.0.548",
+    "@types/react": "19.2.2",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@remotion/renderer": {
+      "ws": "8.23.1"
+    }
+  }
+}
