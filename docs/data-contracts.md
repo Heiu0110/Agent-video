@@ -1,6 +1,6 @@
 # R01.1 — Data Contracts S01–S07
 
-Các trách nhiệm đã duyệt nằm trong [kiến trúc R00.3](architecture.md). Tài liệu này đề xuất tên trường, định dạng và quy tắc validation để review. Schema, bộ kiểm tra và persistence của pipeline chưa được triển khai. FoundationDemo chỉ kiểm chứng đường chạy Remotion trên Windows.
+Các trách nhiệm đã duyệt nằm trong [kiến trúc R00.3](architecture.md). Tài liệu này đề xuất tên trường, định dạng và quy tắc validation cho pipeline. [S01 V1](story-intelligence.md) đã triển khai hợp đồng tối thiểu và kiểm tra riêng cho kịch bản. Các schema và bàn giao production từ S02 đến S07 vẫn ở mức thiết kế. FoundationDemo chỉ kiểm chứng đường chạy Remotion trên Windows.
 
 ## Định danh, phiên bản và nguồn gốc
 

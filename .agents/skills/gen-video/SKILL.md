@@ -13,7 +13,7 @@ Codex chọn mode theo yêu cầu, xác định phạm vi và giải thích bằ
 
 - **DESIGN** — Lập kế hoạch hoặc review tài liệu và hợp đồng. Báo rõ các đề xuất cần duyệt. Chỉ báo kết quả kiểm tra thiết kế.
 - **SIMULATION** — Dùng fixture JSON có sẵn. Câu “Kiểm tra pipeline Agent-video bằng dữ liệu mô phỏng” chọn mode này. Dùng `first` cho kiểm tra luồng chuẩn, `second` cho hội tụ lượt hai và `never` cho tình huống bị chặn nếu được yêu cầu. Fixture dùng bộ dữ liệu tích hợp của CLI.
-- **EXECUTION** — Xác định bước thực sự đã triển khai và được phép chạy. S01–S07 hiện chỉ có fixture. S07 `EXECUTION` bị chặn cho tới khi có verifier cho QA receipt và checksum artifact. Nếu yêu cầu sản xuất video thật vượt khả năng hiện tại, báo blocker. Chỉ chạy mô phỏng như một tác vụ riêng khi người dùng yêu cầu. FoundationDemo là composition kiểm tra Remotion độc lập.
+- **EXECUTION** — Xác định bước thực sự đã triển khai và được phép chạy. Với kịch bản người dùng cung cấp, dùng [Story Intelligence](../story-intelligence/SKILL.md) và [CLI S01](../../../docs/story-intelligence.md) để xử lý riêng S01. Báo riêng trạng thái kỹ thuật, ngữ nghĩa và khả năng bàn giao. Chỉ ghi approval khi người dùng đã duyệt đúng nội dung và fingerprint trong preview. Dừng ở đầu ra S01 và không kích hoạt S02. S02–S07 hiện chỉ có fixture. S07 `EXECUTION` bị chặn cho tới khi có verifier cho QA receipt và checksum artifact. Nếu yêu cầu sản xuất video thật vượt khả năng hiện tại, báo blocker. Chỉ chạy mô phỏng như một tác vụ riêng khi người dùng yêu cầu. FoundationDemo là composition kiểm tra Remotion độc lập.
 
 ## Chạy fixture trên Windows Local
 
@@ -28,6 +28,6 @@ npm.cmd run orchestrator:fixture
 
 ## Báo cáo và quyền thực thi
 
-Báo mode, lệnh đã chạy, exit code, trạng thái từng bước hoặc nhóm bước, lý do `BLOCKED` hoặc `FAILED` và đường dẫn checkpoint do CLI trả về. Đọc kết quả S07 trước khi diễn giải. `VERIFIED` trong mô phỏng xác nhận đầu ra fixture qua cổng kỹ thuật. Kết quả S07 fixture ghi `render: NOT_RUN`, `visualReview: NOT_RUN` và `productionReady: false`. Chỉ xác nhận production-ready khi QA receipt thực thi thật khớp artifact và đáp ứng các kiểm tra bắt buộc.
+Báo mode, lệnh đã chạy, exit code, trạng thái từng bước hoặc nhóm bước, lý do `BLOCKED` hoặc `FAILED` và đường dẫn checkpoint do CLI trả về. Nếu run có S07, đọc kết quả S07 trước khi diễn giải. `VERIFIED` trong mô phỏng xác nhận đầu ra fixture qua cổng kỹ thuật. Kết quả S07 fixture ghi `render: NOT_RUN`, `visualReview: NOT_RUN` và `productionReady: false`. Chỉ xác nhận production-ready khi QA receipt thực thi thật khớp artifact và đáp ứng các kiểm tra bắt buộc.
 
 Chỉ gọi API trả phí, publish video hoặc commit/push khi người dùng đã cho phép thao tác cụ thể. Giữ media, cache và checkpoint ở vùng cục bộ được Git bỏ qua.

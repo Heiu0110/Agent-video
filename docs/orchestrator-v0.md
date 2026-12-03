@@ -4,6 +4,8 @@ Runtime chạy tuần tự bằng Node.js 26 và TypeScript, dùng thư viện t
 
 ## Chạy trên Windows
 
+[S01 Story Intelligence V1](story-intelligence.md) đăng ký executor riêng ở `EXECUTION` và dừng sau S01. Hướng dẫn bên dưới dùng registry fixture.
+
 ```powershell
 $env:Path = "C:\Program Files\nodejs;$env:Path"
 npm.cmd ci

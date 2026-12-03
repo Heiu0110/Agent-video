@@ -4,7 +4,7 @@
 
 **Đã chốt ở R00.3** — [Kiến trúc S01–S07](architecture.md) quy định quyền sở hữu nghiệp vụ. S01 đọc, gộp và chuẩn hóa kịch bản được cung cấp, giữ ý nghĩa và nguồn. S03 sở hữu identity lock, layer, pivot và vùng khóa. S05 sở hữu timeline và pacing, S06 sở hữu audio và captions, S07 sở hữu render và QA. V02 Multi-Style thuộc giai đoạn mở rộng.
 
-**Đã triển khai** — Remotion đăng ký `FoundationDemo` qua `src/index.ts` và `src/Root.tsx`. Baseline có Studio, typecheck và render demo. Kết quả kiểm tra demo áp dụng cho artifact demo. Runtime điều phối và các Skill nghiệp vụ vẫn ở mức thiết kế.
+**Đã triển khai** — Remotion đăng ký `FoundationDemo` qua `src/index.ts` và `src/Root.tsx`. Baseline có Studio, typecheck và render demo. Kết quả kiểm tra demo áp dụng cho artifact demo. [Runtime V0](orchestrator-v0.md) chạy fixture S01–S07. [S01 V1](story-intelligence.md) chạy riêng trong `EXECUTION`. S02–S07 chưa có executor nghiệp vụ.
 
 **Đề xuất R01.1** — Một bộ điều phối local-first, một tiến trình ghi checkpoint cho mỗi run, gọi từng Skill qua hợp đồng đầu vào và đầu ra đã đăng ký. Master lập kế hoạch trong phạm vi yêu cầu, chọn revision đầu vào, điều phối thứ tự, kiểm tra các cổng bàn giao và tổng hợp lỗi. Quyết định nội dung và sửa lỗi nghiệp vụ thuộc Skill sở hữu. Master chỉ làm việc với workspace và thư mục artifact được phép. Gọi dịch vụ bên ngoài, chi phí, publish artifact và thao tác Git cần quyền riêng từ yêu cầu thực thi. Dữ liệu trong script và asset được đọc như nội dung đầu vào.
 
