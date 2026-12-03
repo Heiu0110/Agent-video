@@ -1,0 +1,74 @@
+# R01.1 — Master Agent Orchestration
+
+## Phạm vi và ranh giới quyền
+
+**Đã chốt ở R00.3** — [Kiến trúc S01–S07](architecture.md) quy định quyền sở hữu nghiệp vụ. S01 đọc, gộp và chuẩn hóa kịch bản được cung cấp, giữ ý nghĩa và nguồn. S03 sở hữu identity lock, layer, pivot và vùng khóa. S05 sở hữu timeline và pacing, S06 sở hữu audio và captions, S07 sở hữu render và QA. V02 Multi-Style thuộc giai đoạn mở rộng.
+
+**Đã triển khai** — Remotion đăng ký `FoundationDemo` qua `src/index.ts` và `src/Root.tsx`. Baseline có Studio, typecheck và render demo. Kết quả kiểm tra demo áp dụng cho artifact demo. Runtime điều phối và các Skill nghiệp vụ vẫn ở mức thiết kế.
+
+**Đề xuất R01.1** — Một bộ điều phối local-first, một tiến trình ghi checkpoint cho mỗi run, gọi từng Skill qua hợp đồng đầu vào và đầu ra đã đăng ký. Master lập kế hoạch trong phạm vi yêu cầu, chọn revision đầu vào, điều phối thứ tự, kiểm tra các cổng bàn giao và tổng hợp lỗi. Quyết định nội dung và sửa lỗi nghiệp vụ thuộc Skill sở hữu. Master chỉ làm việc với workspace và thư mục artifact được phép. Gọi dịch vụ bên ngoài, chi phí, publish artifact và thao tác Git cần quyền riêng từ yêu cầu thực thi. Dữ liệu trong script và asset được đọc như nội dung đầu vào.
+
+Git đồng bộ mã nguồn, tài liệu và cấu hình đã duyệt. Checkpoint, cache, media và dữ liệu dự án nhạy cảm ở vùng lưu trữ cục bộ ngoài Git. Khi cần chuyển run sang máy khác, đề xuất chuyển gói artifact và manifest được phép qua kênh được duyệt, rồi tái kiểm checksum trên máy nhận. Thiết kế hiện tại dùng các bước tuần tự để giảm độ phức tạp của điều phối và phục hồi.
+
+`AGENTS.md` hướng dẫn cách Codex làm việc trong repo. Codex có thể tìm repo-local skills dưới `.agents/skills` theo phạm vi thư mục. Registry dưới đây là thiết kế pipeline của Agent-video. Việc tạo và tích hợp hướng dẫn `SKILL.md` thuộc milestone sau khi được duyệt. [Hướng dẫn AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md) · [Hướng dẫn xây dựng Skill](https://learn.chatgpt.com/docs/build-skills)
+
+## Skill Registry dự kiến
+
+Mỗi mục triển khai sau này cần ID Skill, phiên bản triển khai, danh sách schema hỗ trợ, đầu vào bắt buộc, đầu ra, điều kiện quyền hạn và bộ kiểm tra đầu ra. Các hợp đồng tối thiểu ở [Data Contracts](data-contracts.md).
+
+| Skill | Điều kiện gọi và đầu vào | Đầu ra |
+| --- | --- | --- |
+| S01 — Story Intelligence | Kịch bản do người dùng cung cấp và chỉ dẫn gộp nếu có | Kịch bản chuẩn hóa, ID đoạn và nguồn |
+| S02 — Storyboard Director | Kịch bản S01 đã xác minh | Storyboard có scene, shot, nhịp kể và tham chiếu đoạn |
+| S03 — Visual Asset Designer | Storyboard S02 và tham chiếu asset nếu có | Asset manifest có phiên bản, checksum, identity lock, layer, pivot và vùng khóa |
+| S04 — Motion Director | Shot S02, asset S03 và timebase | Đặc tả rig, camera, chuyển động và keyframe trong shot |
+| S05 — Video Editor | Storyboard S02, asset S03, motion S04 và mốc thoại từ S06 nếu kế hoạch có thoại | Revision timeline `DRAFT` hoặc `FROZEN` |
+| S06 — Audio & Captions | S01 và S02 để lập mốc thoại sớm. Timeline S05 để căn audio và captions | Mốc thoại sớm hoặc gói audio, captions và kết quả căn chỉnh cho revision timeline cụ thể |
+| S07 — Render & Quality Assurance | Timeline `FROZEN` từ S05, asset và motion đã khóa revision, gói S06 tương ứng, cấu hình xuất | Artifact, render manifest và QA receipts thực tế |
+
+## Trình tự và cổng bàn giao
+
+1. Chốt mục tiêu run, dữ liệu đầu vào, cấu hình, chính sách QA, quyền và revision được dùng. Nếu thiếu dữ liệu bắt buộc, đánh dấu bước liên quan `BLOCKED` và dừng các bước phụ thuộc. Tiếp tục sau khi có dữ liệu hoặc quyền cụ thể.
+2. Chạy S01 → S02 → S03 → S04 theo phụ thuộc. Mỗi đầu ra phải qua kiểm tra schema, trường bắt buộc, revision, toàn vẹn tham chiếu, tính đọc được của artifact và checksum trước khi xuất bản checkpoint. Kiểm tra theo Skill gồm nguồn kịch bản, truy vết shot, thông tin asset và biên frame của motion. Xác nhận thay đổi ngữ nghĩa hoặc danh tính cần phán đoán bằng người duyệt theo chính sách run.
+3. S06 có thể tạo mốc thoại từ S01/S02 trước khi S05 dựng nháp. S05 tạo `DRAFT`, S06 căn thử và báo sai lệch, S05 quyết định chỉnh pacing. Mặc định đề xuất tối đa hai lượt phản hồi trên mỗi vòng duyệt timeline. Nếu còn sai lệch sau giới hạn, chuyển `BLOCKED` để chốt cách xử lý. S05 chốt revision `FROZEN` sau khi bản nháp đạt điều kiện duyệt. S06 xác minh lại gói cuối theo đúng revision đã chốt. Khi cần sửa timing sau khi chốt, S05 mở revision nháp mới với quyết định được ghi nhận. Gói cũ và QA cũ vẫn truy vết được nhưng mất hiệu lực cho kết quả mới.
+4. S07 kiểm tra revision, asset và cấu hình trước khi render. S07 kiểm tra video, audio, captions và playback thực tế theo ma trận áp dụng. Master chỉ báo production-ready khi receipt thực thi thật khớp checksum artifact và chính sách QA, mọi kiểm tra bắt buộc đạt hoặc được xác nhận không áp dụng theo chính sách, và mọi phê duyệt bắt buộc đã có.
+
+Run từng phần có thể dừng tại đầu ra được yêu cầu. Chỉ đánh dấu `SKIPPED` cho bước ngoài mục tiêu hoặc có điều kiện không áp dụng đã ghi nhận. Nếu dự án chủ đích im lặng, mặc định đề xuất S06 vẫn bàn giao gói tường minh với chính sách audio và captions tương ứng để S07 kiểm tra.
+
+## Trạng thái và lỗi
+
+Các trạng thái dưới đây áp dụng cho từng bước với một tập revision đầu vào cụ thể.
+
+| Trạng thái | Ý nghĩa và chuyển tiếp |
+| --- | --- |
+| `PENDING` | Bước đã được lập kế hoạch. Chuyển `RUNNING` khi đủ điều kiện, `BLOCKED` khi thiếu điều kiện cần xử lý, hoặc `SKIPPED` theo kế hoạch. |
+| `RUNNING` | Đã mở một attempt. Chuyển `VERIFIED` sau validation và ghi checkpoint, `FAILED` nếu attempt lỗi, `BLOCKED` nếu cần quyết định hoặc quyền bên ngoài. |
+| `BLOCKED` | Thiếu dữ liệu, quyền, phê duyệt hoặc đã hết giới hạn phản hồi. Ghi điều kiện để tiếp tục. Về `PENDING` sau khi điều kiện được giải quyết và đầu vào được kiểm tra lại. |
+| `FAILED` | Attempt thất bại hoặc bị gián đoạn. Chỉ về `PENDING` khi được phép retry hoặc có kế hoạch chạy lại sau khi xử lý lỗi. |
+| `VERIFIED` | Đầu ra đã qua cổng kiểm tra của bước và có checkpoint. Khi mất hiệu lực, tạo bản ghi `PENDING` mới cho lần chạy mới và giữ lịch sử cũ. |
+| `SKIPPED` | Có lý do và quy tắc áp dụng được ghi nhận. Nếu phạm vi đổi, lập lại kế hoạch cho bước. |
+
+**Retry đề xuất** — Tối đa ba attempt mỗi bước cho cùng fingerprint, tính cả lần đầu và giữ bộ đếm qua resume. Chỉ tự retry lỗi tạm thời đã phân loại và thao tác có thể lặp an toàn. Mặc định chờ 2 giây rồi 8 giây, có timeout hữu hạn cấu hình theo Skill. Lỗi schema, tham chiếu sai và checksum không khớp cần chẩn đoán trước khi chạy lại. Khi thiếu quyền hoặc dữ liệu, dừng để giải quyết điều kiện thay vì tiêu hao retry. Nếu đã thực hiện thao tác có side effect nhưng kết quả chưa rõ, đối chiếu ID thao tác trước khi chạy lại. Hết attempt thì giữ `FAILED` và chặn các bước phụ thuộc.
+
+## Checkpoint, resume và cache
+
+- Checkpoint ghi run ID, bước, mode, attempt và bộ đếm, trạng thái, fingerprint đầu vào, phiên bản Skill và schema, output refs, kết quả validation và lý do dừng. Ghi attempt trước khi gọi Skill. Ghi artifact vào vùng tạm, kiểm tra rồi xuất bản manifest và checkpoint `VERIFIED` bằng phép thay thế nguyên tử trong cùng volume. Chỉ một tiến trình ghi mỗi run.
+- Khi resume, đọc checkpoint đã xuất bản và kiểm lại revision, fingerprint và checksum. Đối soát attempt `RUNNING` từ tiến trình cũ trước khi đánh dấu gián đoạn và tính retry. Artifact chưa có checkpoint hợp lệ chưa đủ điều kiện để bàn giao. Tiếp tục từ bước cần chạy sớm nhất theo phụ thuộc.
+- Chỉ reuse output `VERIFIED` cùng mode và fingerprint. Fingerprint gồm revision và hash đầu vào, phiên bản Skill và schema, cấu hình ảnh hưởng đầu ra, override, công cụ liên quan và chính sách validation. Với bước không tất định, reuse artifact đã xác minh theo fingerprint thay vì giả định chạy lại sẽ tạo đúng cùng byte. Với S07, reuse QA receipt chỉ khi checksum artifact, chính sách và môi trường kiểm tra đáp ứng cùng điều kiện.
+- Invalidate theo phụ thuộc thực tế đã ghi trong provenance. Dùng [quy tắc invalidation](data-contracts.md#invalidation) để xác định bước cần chạy lại. Giữ output cũ để truy vết và chặn việc dùng nhầm revision cũ cho run mới.
+
+## Chế độ và điều kiện dừng
+
+| Mode | Bằng chứng được phép ghi nhận |
+| --- | --- |
+| `DESIGN` | Kiểm tra tài liệu và tính nhất quán hợp đồng. Không tạo trạng thái thực thi của Skill. |
+| `SIMULATION` | Fixture và kết quả mô phỏng có nhãn, chỉ xác minh luồng mô phỏng. Tách checkpoint và cache khỏi thực thi thật. |
+| `EXECUTION` | Kết quả lệnh hoặc công cụ đã chạy, artifact thực, validation và QA receipts gắn với revision và checksum. |
+
+Dừng run tại lỗi nghiêm trọng về toàn vẹn, quyền hoặc xung đột revision. Báo cáo bước, lỗi, đầu vào liên quan và điều kiện resume. Mốc R01.1 chỉ xác minh thiết kế.
+
+## Mặc định chờ duyệt
+
+- Chạy tuần tự với checkpoint tệp cục bộ và một tiến trình ghi để giảm tranh chấp. Cần duyệt vị trí lưu, thời hạn giữ và quy trình chuyển checkpoint giữa máy.
+- Ba attempt, chờ 2 và 8 giây, tối đa hai lượt phản hồi dựng và audio cho một vòng duyệt. Cần xác nhận timeout theo Skill, trường hợp được retry và người duyệt khi vượt giới hạn.
+- Mặc định đề xuất người dùng duyệt lần freeze của timeline baseline. Cần chốt điều kiện phân quyền, các cổng cần duyệt thủ công và tiêu chí QA trong [Data Contracts](data-contracts.md).
