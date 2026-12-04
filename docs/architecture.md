@@ -4,7 +4,7 @@
 
 R00.1 đã triển khai entry point Remotion, composition `FoundationDemo` và các lệnh Studio, typecheck, liệt kê composition và render MP4. R00.2 đã lưu baseline tại commit `7e5147efd573978767cd23d246e85b5a63a7f776`. Kiểm thử của baseline áp dụng cho demo.
 
-R00.3 xác lập phạm vi trách nhiệm của các Skill. [S01 Story Intelligence](story-intelligence.md) và [S02 Storyboard Director](storyboard-director.md) có executor riêng cho dữ liệu thực. S02 nhận Script đã duyệt và kiểm tra readiness riêng cho bản storyboard. S03–S07 nghiệp vụ và tiêu chí QA vẫn ở mức thiết kế. Runtime V0 có fixture S01–S07 để kiểm tra điều phối mô phỏng.
+R00.3 xác lập phạm vi trách nhiệm của các Skill. [S01 Story Intelligence](story-intelligence.md), [S02 Storyboard Director](storyboard-director.md) và [S03 Visual Asset Designer](visual-asset-designer.md) có executor riêng cho dữ liệu thực. S03 nhận storyboard đã duyệt và tạo asset vector cùng cổng visual review. S04–S07 nghiệp vụ và tiêu chí QA vẫn ở mức thiết kế. Runtime V0 có fixture S01–S07 để kiểm tra điều phối mô phỏng.
 
 ## Trách nhiệm và hợp đồng dữ liệu dự kiến
 

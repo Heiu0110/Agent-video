@@ -12,39 +12,45 @@ export const revisionValid = (value: unknown): value is number =>
 export const equal = (a: Json, b: Json) => canonical(a) === canonical(b);
 const parse = (bytes: Buffer) => JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
 
-export function loadStoryboardRequest(path: string) {
-  const real = realpathSync(path);
-  const root = dirname(real);
-  const manifest = object(parse(readFileSync(real)), 'S02 manifest');
-  const pin = object(manifest.script, 'Script pin');
-  const id = string(pin.id, 'Script ID');
+export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02',
+  kind: 'Script' | 'Storyboard', schemaVersion: number) {
+  const pin = object(value, kind + ' pin');
+  const id = string(pin.id, kind + ' ID');
   const revision = pin.revision;
   const exportSha256 = string(pin.exportSha256, 'Script export SHA-256');
   const artifactSha256 = string(pin.artifactSha256, 'Script artifact SHA-256');
   requireValid(uuidPattern.test(id) && revisionValid(revision) && digestPattern.test(exportSha256) &&
-    digestPattern.test(artifactSha256), 'Invalid script pin');
+    digestPattern.test(artifactSha256), 'Invalid ' + kind + ' pin');
   const scriptBytes = readInput(root, string(pin.file, 'Script export file'));
-  requireValid(sha256(scriptBytes) === exportSha256, 'Script export checksum mismatch');
+  requireValid(sha256(scriptBytes) === exportSha256, kind + ' export checksum mismatch');
   const script = object(parse(scriptBytes), 'Script export');
-  requireValid(script.id === id && script.revision === revision, 'Script ID or revision mismatch');
+  requireValid(script.id === id && script.revision === revision, kind + ' ID or revision mismatch');
   const checkpointFile = string(pin.checkpoint, 'S01 checkpoint');
   const checkpoint = object(parse(readInput(root, checkpointFile)), 'Checkpoint envelope');
   const payload = object(checkpoint.payload, 'Checkpoint payload');
   const runId = string(payload.runId, 'S01 run ID');
   requireValid(payload.version === 1 && payload.mode === 'EXECUTION' &&
     /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(runId) &&
-    sha256(canonical(payload)) === checkpoint.checksum, 'Invalid S01 checkpoint or checksum');
-  const history = object(payload.history, 'Checkpoint history').S01;
-  const ref = {kind: 'Script', id, revision, sha256: artifactSha256};
+    sha256(canonical(payload)) === checkpoint.checksum, 'Invalid ' + skill + ' checkpoint or checksum');
+  const history = object(payload.history, 'Checkpoint history')[skill];
+  const ref = {kind, id, revision, sha256: artifactSha256};
   requireValid(Array.isArray(history) && history.some((value) => {
     const entry = object(value, 'S01 checkpoint entry');
     return entry.state === 'VERIFIED' && entry.ref !== undefined && equal(entry.ref, ref);
-  }), 'Script pin has no VERIFIED S01 checkpoint');
+  }), kind + ' pin has no VERIFIED ' + skill + ' checkpoint');
   const artifactFile = join(dirname(checkpointFile), 'artifacts', artifactSha256 + '.json').replaceAll('\\', '/');
   const artifact = verifyArtifact(readInput(root, artifactFile), artifactSha256);
-  requireValid(artifact.kind === 'Script' && artifact.schemaVersion === 2 && artifact.id === id &&
+  requireValid(artifact.kind === kind && artifact.schemaVersion === schemaVersion && artifact.id === id &&
     artifact.revision === revision && artifact.provenance?.mode === 'EXECUTION' &&
-    equal(artifact.provenance.inputs, {}) && equal(artifact.data, script), 'Script artifact and export disagree');
+    equal(artifact.provenance.inputs, {}) && equal(artifact.data, script), kind + ' artifact and export disagree');
+  return {document: script, ref: {...ref, exportSha256, runId}};
+}
+
+export function loadStoryboardRequest(path: string) {
+  const real = realpathSync(path);
+  const root = dirname(real);
+  const manifest = object(parse(readFileSync(real)), 'S02 manifest');
+  const {document: script, ref: scriptRef} = loadPinnedArtifact(root, manifest.script, 'S01', 'Script', 2);
   validateScriptHandoff(script);
   const previous = manifest.previous === undefined ? null : (() => {
     const pin = object(manifest.previous, 'Previous storyboard pin');
@@ -53,6 +59,6 @@ export function loadStoryboardRequest(path: string) {
     requireValid(checksum === pin.sha256, 'Previous storyboard checksum mismatch');
     return {sha256: checksum, document: object(parse(bytes), 'Previous storyboard')};
   })();
-  return {script, scriptRef: {...ref, exportSha256, runId}, plan: object(manifest.plan, 'Plan'),
+  return {script, scriptRef, plan: object(manifest.plan, 'Plan'),
     approval: manifest.approval ?? null, previous};
 }

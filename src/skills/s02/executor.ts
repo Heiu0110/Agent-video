@@ -22,8 +22,7 @@ function withoutIdentity(item: Document) {
   return payload;
 }
 
-function previousIdentity(input: Input) {
-  const old = input.previous?.document;
+function previousIdentity(old: Document | undefined, currentScript: Json) {
   const scenes = new Map<string, Document>();
   const shots = new Map<string, Document>();
   const ids = new Set<string>();
@@ -32,9 +31,10 @@ function previousIdentity(input: Input) {
     uuidPattern.test(old.id) && revisionValid(old.revision), 'Previous storyboard schema or identity is invalid');
   ids.add(old.id);
   const scriptRef = object(old.scriptRef, 'Previous script ref');
-  requireValid(scriptRef.id === input.scriptRef.id && revisionValid(scriptRef.revision) &&
-    scriptRef.revision <= input.scriptRef.revision &&
-    (scriptRef.revision !== input.scriptRef.revision || equal(scriptRef, input.scriptRef)),
+  const current = object(currentScript, 'Current script ref');
+  requireValid(scriptRef.id === current.id && revisionValid(scriptRef.revision) && revisionValid(current.revision) &&
+    scriptRef.revision <= current.revision &&
+    (scriptRef.revision !== current.revision || equal(scriptRef, current)),
   'Previous storyboard belongs to a different or newer Script revision');
   const provenance = object(old.provenance, 'Previous storyboard provenance');
   requireValid(provenance.mode === 'EXECUTION' && provenance.skillId === 'S02' &&
@@ -72,7 +72,19 @@ function previousIdentity(input: Input) {
   });
   const fingerprint = sha256(canonical({policy, scriptRef, storyboard: {...body, scenes: priorScenes}}));
   requireValid(object(old.validation, 'Previous validation').reviewFingerprint === fingerprint, 'Previous storyboard review checksum mismatch');
-  return {old, scenes, shots, ids};
+  return {old, scenes, shots, ids, fingerprint};
+}
+
+export function validateStoryboardHandoff(board: Document): string {
+  const {fingerprint} = previousIdentity(board, board.scriptRef);
+  const validation = object(board.validation, 'Storyboard validation');
+  const approval = object(board.approval, 'Storyboard approval');
+  string(approval.reviewer, 'Storyboard reviewer');
+  requireValid(fingerprint && approval.fingerprint === fingerprint && validation.technical === 'PASS' &&
+    validation.quality === 'REVIEW_RECORDED' && equal(validation.handoff, {ready: true, reason: null}) &&
+    list(object(board.storyboard, 'Storyboard body').issues, 'Storyboard issues').every((issue) =>
+      object(issue, 'Storyboard issue').disposition === 'DEFERRED'), 'Storyboard is not approved for handoff');
+  return fingerprint;
 }
 
 function build(input: Input, runId: string, createdAt: string, allocate: () => string) {
@@ -87,7 +99,7 @@ function build(input: Input, runId: string, createdAt: string, allocate: () => s
   const validation = {technical: 'PASS', quality: blocking ? 'NEEDS_REVIEW' : approval ? 'REVIEW_RECORDED' : 'PENDING_REVIEW',
     reviewFingerprint: preview.fingerprint, handoff: {ready: !!approval && !blocking,
       reason: blocking ? 'BLOCKING_ISSUES' : approval ? null : 'REVIEW_REQUIRED'}};
-  const prior = previousIdentity(input);
+  const prior = previousIdentity(input.previous?.document, input.scriptRef);
   const fresh = () => {
     const id = allocate();
     requireValid(uuidPattern.test(id) && !prior.ids.has(id), 'Invalid or duplicate Storyboard ID');
@@ -125,7 +137,7 @@ export function createS02(input: Input, runId: string): Step {
     },
     validate(artifact) {
       const data = object(artifact.data, 'Storyboard');
-      const prior = previousIdentity(snapshot);
+      const prior = previousIdentity(snapshot.previous?.document, snapshot.scriptRef);
       const ids: string[] = prior.old ? [] : [artifact.id];
       for (const value of list(object(data.storyboard, 'Storyboard body').scenes, 'Scenes')) {
         const scene = object(value, 'Scene');
