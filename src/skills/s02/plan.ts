@@ -12,7 +12,7 @@ const skillOwners = new Set(['S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07']);
 // R00.3 hands Storyboard output directly to S03–S06.
 const storyboardConsumers = new Set(['S03', 'S04', 'S05', 'S06']);
 
-function sourceInterval(text: string) {
+export function sourceInterval(text: string) {
   const match = /^\s*(\d+(?:\.\d+)?)\s*[–—-]\s*(\d+(?:\.\d+)?)\s*(giây|seconds?|s|ms)\s*$/iu.exec(text);
   if (!match) return null;
   const precision = match[3].toLowerCase() === 'ms' ? 0 : 3;

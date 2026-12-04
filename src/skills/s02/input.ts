@@ -12,8 +12,8 @@ export const revisionValid = (value: unknown): value is number =>
 export const equal = (a: Json, b: Json) => canonical(a) === canonical(b);
 const parse = (bytes: Buffer) => JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
 
-export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03',
-  kind: 'Script' | 'Storyboard' | 'AssetManifest', schemaVersion: number) {
+export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03' | 'S04' | 'S05',
+  kind: 'Script' | 'Storyboard' | 'AssetManifest' | 'MotionSpec' | 'EditTimeline', schemaVersion: number) {
   const pin = object(value, kind + ' pin');
   const id = string(pin.id, kind + ' ID');
   const revision = pin.revision;

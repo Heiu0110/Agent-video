@@ -9,13 +9,17 @@ export const defaultMotion: MotionProps={motion:{canvas:{width:720,height:1280},
 
 export function MotionPreview({motion}:MotionProps){
   let frame=useCurrentFrame();
-  const {width,height}=motion.canvas;
   const shot=motion.shots.find(s=>{
     if(frame<s.range.endFrame) return true;
     frame-=s.range.endFrame;
     return false;
   });
   if(!shot) return <AbsoluteFill style={{backgroundColor:'#102b25'}}/>;
+  return <MotionFrame motion={motion} shot={shot} frame={frame}/>;
+}
+
+export function MotionFrame({motion,shot,frame,namespace=''}:MotionProps & {shot:Shot;frame:number;namespace?:string}){
+  const {width,height}=motion.canvas;
   const poses=evaluate(shot,frame,[width/2,height/2]);
   const order=(parent:string|null):Shot['layers']=>shot.layers.filter(l=>l.parent===parent).sort((a,b)=>a.z-b.z)
     .flatMap(l=>[l,...order(l.key)]);
@@ -26,7 +30,7 @@ export function MotionPreview({motion}:MotionProps){
         const [start,end]=layer.revealBand;
         const span=(end-start)*pose.reveal;
         const y=layer.reveal==='up'?end-span:start;
-        const id='reveal-'+layer.key;
+        const id=namespace+'reveal-'+layer.key;
         const radial=layer.radialReveal;
         const masked=pose.reveal<1 && radial;
         const svg=motion.vectors[layer.asset.path];

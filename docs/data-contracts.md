@@ -1,6 +1,6 @@
 # R01.1 — Data Contracts S01–S07
 
-Các trách nhiệm đã duyệt nằm trong [kiến trúc R00.3](architecture.md). Tài liệu này đề xuất tên trường, định dạng và quy tắc validation cho pipeline. [S01](story-intelligence.md), [S02](storyboard-director.md) và [S03](visual-asset-designer.md) triển khai các hợp đồng tối thiểu cho Script, Storyboard và AssetManifest vector. Các schema production từ S04 đến S07 vẫn ở mức thiết kế. FoundationDemo chỉ kiểm chứng đường chạy Remotion trên Windows.
+Các trách nhiệm đã duyệt nằm trong [kiến trúc R00.3](architecture.md). Tài liệu này đề xuất tên trường, định dạng và quy tắc validation cho pipeline. [S01](story-intelligence.md), [S02](storyboard-director.md) và [S03](visual-asset-designer.md) triển khai các hợp đồng tối thiểu cho Script, Storyboard và AssetManifest vector. [S04](motion-director.md) và [S05](video-editor.md) triển khai hợp đồng V1 cho MotionSpec và EditTimeline. S06–S07 nghiệp vụ vẫn ở mức thiết kế. FoundationDemo chỉ kiểm chứng đường chạy Remotion trên Windows.
 
 ## Định danh, phiên bản và nguồn gốc
 
