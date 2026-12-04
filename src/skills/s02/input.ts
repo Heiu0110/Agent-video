@@ -12,8 +12,8 @@ export const revisionValid = (value: unknown): value is number =>
 export const equal = (a: Json, b: Json) => canonical(a) === canonical(b);
 const parse = (bytes: Buffer) => JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
 
-export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02',
-  kind: 'Script' | 'Storyboard', schemaVersion: number) {
+export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03',
+  kind: 'Script' | 'Storyboard' | 'AssetManifest', schemaVersion: number) {
   const pin = object(value, kind + ' pin');
   const id = string(pin.id, kind + ' ID');
   const revision = pin.revision;
@@ -42,8 +42,9 @@ export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S0
   const artifact = verifyArtifact(readInput(root, artifactFile), artifactSha256);
   requireValid(artifact.kind === kind && artifact.schemaVersion === schemaVersion && artifact.id === id &&
     artifact.revision === revision && artifact.provenance?.mode === 'EXECUTION' &&
-    equal(artifact.provenance.inputs, {}) && equal(artifact.data, script), kind + ' artifact and export disagree');
-  return {document: script, ref: {...ref, exportSha256, runId}};
+    equal(artifact.provenance.inputs, {}) && equal(kind === 'AssetManifest' ?
+      object(artifact.data, 'Asset payload').manifest : artifact.data, script), kind + ' artifact and export disagree');
+  return {document: script, artifactData: artifact.data, ref: {...ref, exportSha256, runId}};
 }
 
 export function loadStoryboardRequest(path: string) {

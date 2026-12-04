@@ -19,7 +19,7 @@ function identity(namespace: string, key: string): string {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-function previousAssets(previous: Document & {id: string; revision: number}): Map<string, Document> {
+export function previousAssets(previous: Document & {id: string; revision: number}): Map<string, Document> {
   const content = object(previous.reviewContent, 'Previous review content');
   const expected = new Map<string, string>();
   for (const value of list(content.files, 'Previous reviewed files')) {
