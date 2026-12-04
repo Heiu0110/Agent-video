@@ -47,7 +47,7 @@ function childOf(root: string, path: string): boolean {
   return local !== '' && !isAbsolute(local) && local !== '..' && !local.startsWith('..' + sep);
 }
 
-function readInput(root: string, locator: string): Buffer {
+export function readInput(root: string, locator: string): Buffer {
   requireValid(!isAbsolute(locator) && !/[:\\]/.test(locator) &&
     !locator.split('/').includes('..'), 'Input paths must stay inside the manifest directory');
   const path = resolve(root, locator);

@@ -117,10 +117,9 @@ function previousSource(value: Json): Source {
   return {key, locator, format, sha256: source.sha256, originalText, segmentKeys};
 }
 
-function previousIdentity(previous: Input['previous']) {
+function scriptIdentity(doc: Record<string, Json> | undefined) {
   const byKey = new Map<string, string>();
-  if (!previous) return {byKey, id: null, revision: 0};
-  const doc = previous.script;
+  if (!doc) return {byKey, id: null, revision: 0};
   const id = string(doc.id, 'Previous script ID');
   const revision = doc.revision;
   requireValid(doc.schemaVersion === schemaVersion, 'Previous S01 schema must be v2; rerun v1 inputs to establish a v2 baseline');
@@ -179,7 +178,7 @@ function buildScript(input: Input, newId: () => string, runId: string, createdAt
   if (input.requireSemanticReview && !analysis.validation.handoff.ready) {
     throw new StepError('REVIEW', 'Required semantic review is missing or has unresolved issues');
   }
-  const prior = previousIdentity(input.previous);
+  const prior = scriptIdentity(input.previous?.script);
   const id = prior.id ?? newId();
   const priorSegments = new Map(list(input.previous?.script.segments ?? [], 'Previous segments').map((value) => {
     const segment = object(value, 'Previous segment');
@@ -252,7 +251,7 @@ export function createS01(input: Input, runId: string): Step {
     },
     validate: (artifact: Artifact) => {
       const data = object(artifact.data, 'Script');
-      const prior = previousIdentity(snapshot.previous);
+      const prior = scriptIdentity(snapshot.previous?.script);
       const newIds = list(data.segments, 'Segments').map((value) => object(value, 'Segment'))
         .filter((segment) => !prior.byKey.has(string(segment.key, 'Segment key')))
         .map((segment) => string(segment.id, 'Segment ID'));
@@ -264,6 +263,14 @@ export function createS01(input: Input, runId: string): Step {
         artifact.id === data.id && artifact.revision === data.revision, 'S01 output does not match source and identity contract');
     },
   };
+}
+
+export function validateScriptHandoff(script: Record<string, Json>): void {
+  scriptIdentity(script);
+  const validation = object(script.validation, 'Script validation');
+  requireValid(validation.technical === 'PASS' && validation.semantic === 'REVIEW_RECORDED' &&
+    object(validation.handoff, 'Script handoff').ready === true &&
+    list(script.issues, 'Script issues').length === 0, 'S01 script is not ready for handoff');
 }
 
 export function verifyArtifact(bytes: Buffer, expected: string): Artifact {

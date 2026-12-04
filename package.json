@@ -11,7 +11,9 @@
     "orchestrator:fixture": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/orchestrator/cli.ts",
     "test:orchestrator": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/orchestrator/runtime.test.ts",
     "s01:run": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/skills/s01/cli.ts",
-    "test:s01": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s01/s01.test.ts"
+    "test:s01": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s01/s01.test.ts",
+    "s02:run": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/skills/s02/cli.ts",
+    "test:s02": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s02/s02.test.ts"
   },
   "dependencies": {
     "react": "19.2.0",

@@ -1,6 +1,6 @@
 ---
 name: gen-video
-description: Điều phối pipeline Agent-video S01–S07. Dùng khi người dùng yêu cầu thiết kế, kiểm tra pipeline bằng fixture mô phỏng, chẩn đoán một run hoặc đánh giá khả năng chạy workflow video của repo này. Không dùng cho yêu cầu video ngoài Agent-video.
+description: Điều phối pipeline Agent-video S01–S07. Dùng cho xử lý kịch bản S01, dựng storyboard S02 từ Script đã duyệt, thiết kế hoặc kiểm tra pipeline mô phỏng trong repo này. Không dùng cho yêu cầu video ngoài Agent-video.
 ---
 
 # Điều phối Agent-video
@@ -13,7 +13,7 @@ Codex chọn mode theo yêu cầu, xác định phạm vi và giải thích bằ
 
 - **DESIGN** — Lập kế hoạch hoặc review tài liệu và hợp đồng. Báo rõ các đề xuất cần duyệt. Chỉ báo kết quả kiểm tra thiết kế.
 - **SIMULATION** — Dùng fixture JSON có sẵn. Câu “Kiểm tra pipeline Agent-video bằng dữ liệu mô phỏng” chọn mode này. Dùng `first` cho kiểm tra luồng chuẩn, `second` cho hội tụ lượt hai và `never` cho tình huống bị chặn nếu được yêu cầu. Fixture dùng bộ dữ liệu tích hợp của CLI.
-- **EXECUTION** — Xác định bước thực sự đã triển khai và được phép chạy. Với kịch bản người dùng cung cấp, dùng [Story Intelligence](../story-intelligence/SKILL.md) và [CLI S01](../../../docs/story-intelligence.md) để xử lý riêng S01. Báo riêng trạng thái kỹ thuật, ngữ nghĩa và khả năng bàn giao. Chỉ ghi approval khi người dùng đã duyệt đúng nội dung và fingerprint trong preview. Dừng ở đầu ra S01 và không kích hoạt S02. S02–S07 hiện chỉ có fixture. S07 `EXECUTION` bị chặn cho tới khi có verifier cho QA receipt và checksum artifact. Nếu yêu cầu sản xuất video thật vượt khả năng hiện tại, báo blocker. Chỉ chạy mô phỏng như một tác vụ riêng khi người dùng yêu cầu. FoundationDemo là composition kiểm tra Remotion độc lập.
+- **EXECUTION** — Dùng [Story Intelligence](../story-intelligence/SKILL.md) cho kịch bản người dùng cung cấp. Khi người dùng yêu cầu storyboard từ artifact S01 đã duyệt, dùng [Storyboard Director](../storyboard-director/SKILL.md) và [CLI S02](../../../docs/storyboard-director.md). Chạy đúng bước được yêu cầu và dừng ở đầu ra của bước đó. Chỉ ghi approval khi người dùng đã duyệt nội dung và fingerprint cụ thể. S03–S07 hiện chỉ có fixture và S07 EXECUTION bị chặn. FoundationDemo là kiểm tra Remotion độc lập. Nếu yêu cầu vượt khả năng hiện tại, báo blocker và chỉ chạy mô phỏng khi người dùng yêu cầu.
 
 ## Chạy fixture trên Windows Local
 
