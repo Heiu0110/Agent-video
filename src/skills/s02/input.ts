@@ -12,8 +12,8 @@ export const revisionValid = (value: unknown): value is number =>
 export const equal = (a: Json, b: Json) => canonical(a) === canonical(b);
 const parse = (bytes: Buffer) => JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
 
-export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03' | 'S04' | 'S05',
-  kind: 'Script' | 'Storyboard' | 'AssetManifest' | 'MotionSpec' | 'EditTimeline', schemaVersion: number) {
+export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03' | 'S04' | 'S05' | 'S06',
+  kind: 'Script' | 'Storyboard' | 'AssetManifest' | 'MotionSpec' | 'EditTimeline' | 'AudioCaptionBundle', schemaVersion: number) {
   const pin = object(value, kind + ' pin');
   const id = string(pin.id, kind + ' ID');
   const revision = pin.revision;
@@ -43,7 +43,8 @@ export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S0
   requireValid(artifact.kind === kind && artifact.schemaVersion === schemaVersion && artifact.id === id &&
     artifact.revision === revision && artifact.provenance?.mode === 'EXECUTION' &&
     equal(artifact.provenance.inputs, {}) && equal(kind === 'AssetManifest' ?
-      object(artifact.data, 'Asset payload').manifest : artifact.data, script), kind + ' artifact and export disagree');
+      object(artifact.data, 'Asset payload').manifest : kind === 'AudioCaptionBundle' ?
+      object(artifact.data, 'Audio payload').bundle : artifact.data, script), kind + ' artifact and export disagree');
   return {document: script, artifactData: artifact.data, ref: {...ref, exportSha256, runId}};
 }
 
