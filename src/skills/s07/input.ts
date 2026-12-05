@@ -20,6 +20,11 @@ export function verifiedMedia(root:string,file:string,digest:string,length:numbe
   return bytes;
 }
 
+export function resolveAacBitrate(value:unknown=192){
+  requireValid(value===192||value===256||value===320,'AAC bitrate must be 192, 256 or 320 kbps');
+  return value;
+}
+
 export function validatePair(bundle:Doc,timelineRef:Doc){
   const review=object(bundle.reviewContent,'Audio review'), approval=object(bundle.approval,'Audio approval');
   const validation=object(bundle.validation,'Audio validation'), fingerprint=sha256(canonical(review));
@@ -80,8 +85,8 @@ export function loadRenderRequest(path:string){
   const {width,height}=object(canvas,'Canvas');
   const expected={container:'mp4',video:'h264',pixelFormat:'yuv420p',width,height,
     fpsNumerator:approved.fpsNumerator,fpsDenominator:approved.fpsDenominator,frames:approved.map.totalFrames,
-    audio:'aac',sampleRate:48000,channels:2,fastStart:true};
-  requireValid(equal(profile,expected)&&[width,height].every(n=>typeof n==='number'&&Number.isInteger(n)&&n>0&&n%2===0),
+    audio:'aac',sampleRate:48000,channels:2,fastStart:true,aacBitrateKbps:resolveAacBitrate(profile.aacBitrateKbps)};
+  requireValid(equal({...profile,aacBitrateKbps:expected.aacBitrateKbps},expected)&&[width,height].every(n=>typeof n==='number'&&Number.isInteger(n)&&n>0&&n%2===0),
     'Output profile must match frozen picture and MP4/AAC policy');
   const frames=approved.map.totalFrames, seconds=frames*approved.fpsDenominator/approved.fpsNumerator;
   requireValid(data.sampleFrames===seconds*48000&&decodeWav(readInput(root,master.file)).length===Number(data.sampleFrames)*2,

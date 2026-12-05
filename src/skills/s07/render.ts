@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {canonical,StepError} from '../../orchestrator/runtime.ts';
 import {requireValid,sha256} from '../s01/input.ts';
@@ -10,7 +10,7 @@ import type {loadRenderRequest} from './input.ts';
 type Input=ReturnType<typeof loadRenderRequest>;
 const entry='src/skills/s05/preview-entry.tsx', composition='EditorialPreview';
 const cli='node_modules/@remotion/cli/remotion-cli.js';
-const encoder='s07-render-v1';
+const encoder='s07-render-v2';
 
 export function environment(){
   const version=(name:'ffmpeg'|'ffprobe')=>{
@@ -28,15 +28,23 @@ export function directory(path:string){
   requireValid(realpathSync(path)===resolve(path),'Redirected S07 output directory');
   return path;
 }
-export function renderKey(input:Input,env:Environment){
+function cacheKey(input:Input,env:Environment,legacy:boolean){
   const sources=[entry,'src/skills/s05/engine.ts','src/skills/s04/MotionPreview.tsx','src/skills/s04/engine.ts','package-lock.json'];
-  return sha256(canonical({version:encoder,environment:env,profile:input.profile,props:input.pins.renderPropsSha256,
+  const {aacBitrateKbps:_bitrate,...oldProfile}=input.profile;
+  return sha256(canonical({version:legacy?'s07-render-v1':encoder,environment:env,profile:legacy?oldProfile:input.profile,props:input.pins.renderPropsSha256,
     master:input.pins.media.find(m=>m.name==='master-mix.wav')!.sha256,
     sources:sources.map(path=>({path,sha256:sha256(readFileSync(path))}))}));
 }
+export function renderKey(input:Input,env:Environment){
+  return cacheKey(input,env,false);
+}
+export function audioEncodeArgs(bitrate:Input['profile']['aacBitrateKbps']){
+  return ['-c:a','aac','-profile:a','aac_low','-b:a',bitrate+'k'];
+}
 type Command={command:string[];startedAt:string;endedAt:string;exitCode:number;signal:string|null};
 type RenderRecord={key:string;kind:string;composition:string;environment:Environment;commands:Command[];
-  intermediateSha256:string;mp4Sha256:string};
+  intermediateSha256:string;mp4Sha256:string;encoderVersion?:string;aacBitrateKbps?:number;
+  pictureReuse?:{cacheKey:string;sourceMp4Sha256:string;renderLogSha256:string}};
 function observe(executable:string,args:string[],command:string[],timeout:number){
   const startedAt=new Date().toISOString();
   const child=spawnSync(executable,args,{timeout,encoding:'utf8',windowsHide:true,maxBuffer:16*1024*1024});
@@ -53,21 +61,38 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
   requireValid(sha256(readFileSync(input.master))===input.pins.media.find(m=>m.name==='master-mix.wav')?.sha256,
     'Approved master WAV changed before render or mux');
   const parent=directory(join(root,'render-cache')), cache=join(parent,key);
-  const verify=(folder:string)=>{
+  const verify=(folder:string,expectedKey:string)=>{
     requireValid(realpathSync(folder)===resolve(folder),'Redirected render cache');
-    const record=JSON.parse(readFileSync(join(folder,'render-log.json'),'utf8')) as RenderRecord;
-    requireValid(record.key===key&&record.kind==='DIRECTLY_OBSERVED'&&record.composition===composition&&
-      canonical(record.environment)===canonical(env)&&[2,3].includes(record.commands.length)&&record.commands.every(c=>c.exitCode===0)&&
+    const paths=['props.json','render-log.json','picture.mp4','final-video.mp4'].map(name=>join(folder,name));
+    requireValid(paths.every(path=>lstatSync(path).isFile()),'Invalid render cache files');
+    const log=readFileSync(paths[1]);
+    const record=JSON.parse(log.toString('utf8')) as RenderRecord;
+    requireValid(record.key===expectedKey&&record.kind==='DIRECTLY_OBSERVED'&&record.composition===composition&&
+      canonical(record.environment)===canonical(env)&&Array.isArray(record.commands)&&record.commands.length>=2&&
+      record.commands.every(c=>c.exitCode===0)&&sha256(readFileSync(paths[0]))===input.pins.renderPropsSha256&&
       sha256(readFileSync(join(folder,'picture.mp4')))===record.intermediateSha256&&
       sha256(readFileSync(join(folder,'final-video.mp4')))===record.mp4Sha256,'Render cache verification failed');
-    return {record,video:join(folder,'final-video.mp4')};
+    return {record,video:paths[3],picture:paths[2],logSha256:sha256(log)};
   };
-  const compatible=cache+'-limited';
-  if(existsSync(compatible))return verify(compatible);
-  const pixelFormat=(path:string)=>tool('ffprobe',['-v','error','-select_streams','v:0','-show_entries',
-    'stream=pix_fmt','-of','default=nw=1:nk=1',path]).stdout.trim();
-  const previous=existsSync(cache)?verify(cache):null;
-  if(previous&&pixelFormat(previous.video)==='yuv420p')return previous;
+  const bitrate=input.profile.aacBitrateKbps;
+  const encoding=audioEncodeArgs(bitrate);
+  const current=()=>{
+    const result=verify(cache,key),command=result.record.commands.at(-1)!.command;
+    requireValid(result.record.encoderVersion===encoder&&result.record.aacBitrateKbps===bitrate&&
+      encoding.every((arg,i)=>command[command.indexOf('-c:a')+i]===arg),'Cached AAC configuration differs');
+    return result;
+  };
+  if(existsSync(cache))return current();
+  const videoFormat=(path:string)=>{
+    const result=JSON.parse(tool('ffprobe',['-v','error','-select_streams','v:0','-show_entries',
+      'stream=pix_fmt,color_range','-of','json',path]).stdout);
+    return result.streams[0] as {pix_fmt?:string;color_range?:string};
+  };
+  const legacyKey=cacheKey(input,env,true);
+  const legacyFolder=[join(parent,legacyKey+'-limited'),join(parent,legacyKey)].find(existsSync);
+  const previous=legacyFolder?verify(legacyFolder,legacyKey):null;
+  const priorFormat=previous?videoFormat(previous.video):null;
+  const copyPrior=priorFormat?.pix_fmt==='yuv420p'&&priorFormat.color_range==='tv';
   const temp=mkdtempSync(join(parent,'render-'));
   try{
     const props=join(temp,'props.json'),picture=join(temp,'picture.mp4'),video=join(temp,'final-video.mp4');
@@ -76,19 +101,23 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
     const commands=previous?[...previous.record.commands]:[observe(process.execPath,
       [cli,'render',entry,composition,picture,'--props='+props,...flags],
       ['node',cli,'render',entry,composition,'<picture.mp4>','--props=<pinned props>',...flags],12*60*1000)];
-    if(previous)writeFileSync(picture,readFileSync(join(cache,'picture.mp4')),{flag:'wx'});
-    const format=pixelFormat(picture);
-    requireValid(format==='yuv420p'||format==='yuvj420p','Unexpected Remotion picture format: '+format);
-    const videoCodec=format==='yuv420p'?['-c:v','copy']:
-      ['-vf','scale=in_range=full:out_range=limited,format=yuv420p','-c:v','libx264','-crf','17','-color_range','tv'];
-    const muxArgs=['-map','0:v:0','-map','1:a:0',...videoCodec,'-c:a','aac','-b:a','192k','-movflags','+faststart'];
-    const mux=observe(resolvePreviewTool('ffmpeg'),['-v','error','-xerror','-n','-i',picture,'-i',input.master,...muxArgs,video],
-      ['ffmpeg','-v','error','-xerror','-n','-i','<picture.mp4>','-i','<pinned master.wav>',...muxArgs,'<final-video.mp4>'],120000);
+    if(previous)copyFileSync(previous.picture,picture);
+    const source=copyPrior?previous!.video:picture;
+    const format=copyPrior?priorFormat:videoFormat(picture);
+    requireValid(format.pix_fmt==='yuv420p'||format.pix_fmt==='yuvj420p','Unexpected Remotion picture format: '+format.pix_fmt);
+    const full=format.pix_fmt==='yuvj420p'||format.color_range==='pc';
+    const videoCodec=format.pix_fmt==='yuv420p'&&format.color_range==='tv'?['-c:v','copy']:
+      ['-vf','scale=in_range='+(full?'full':'limited')+':out_range=limited,format=yuv420p','-c:v','libx264','-crf','17','-color_range','tv'];
+    const muxArgs=['-map','0:v:0','-map','1:a:0',...videoCodec,...encoding,'-movflags','+faststart'];
+    const mux=observe(resolvePreviewTool('ffmpeg'),['-v','error','-xerror','-n','-i',source,'-i',input.master,...muxArgs,video],
+      ['ffmpeg','-v','error','-xerror','-n','-i',copyPrior?'<verified cached picture stream>':'<picture.mp4>',
+        '-i','<pinned master.wav>',...muxArgs,'<final-video.mp4>'],120000);
     const record:RenderRecord={key,kind:'DIRECTLY_OBSERVED',composition,environment:env,commands:[...commands,mux],
-      intermediateSha256:sha256(readFileSync(picture)),mp4Sha256:sha256(readFileSync(video))};
+      intermediateSha256:sha256(readFileSync(picture)),mp4Sha256:sha256(readFileSync(video)),
+      encoderVersion:encoder,aacBitrateKbps:bitrate,...(previous?{pictureReuse:{cacheKey:legacyKey,
+        sourceMp4Sha256:copyPrior?previous.record.mp4Sha256:previous.record.intermediateSha256,renderLogSha256:previous.logSha256}}:{})};
     writeFileSync(join(temp,'render-log.json'),canonical(record),{flag:'wx'});
-    const destination=previous?compatible:cache;
-    try{renameSync(temp,destination);}catch(error){if(!existsSync(destination))throw error;}
-    return verify(destination);
+    try{renameSync(temp,cache);}catch(error){if(!existsSync(cache))throw error;}
+    return current();
   }finally{rmSync(temp,{recursive:true,force:true});}
 }

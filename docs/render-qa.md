@@ -14,7 +14,9 @@ Request nằm trong output workspace và ghim `audio` theo hợp đồng Runtime
 
 ## Render và resume
 
-CLI điều khiển Remotion EditorialPreview và FFmpeg, ghi lệnh đã lọc, phiên bản, thời điểm, exit code, SHA-256 của picture trung gian và MP4. Thuộc tính provenance là quan sát trực tiếp của S07. Mux copy stream hình khi tương thích. Nếu picture là full-range yuvj420p, FFmpeg chuyển đúng dải màu sang limited-range yuv420p và encode từ picture đã render. Master WAV được ghép AAC với gain gốc.
+CLI điều khiển Remotion EditorialPreview và FFmpeg, ghi lệnh đã lọc, phiên bản, thời điểm, exit code, SHA-256 của picture trung gian và MP4. Thuộc tính provenance là quan sát trực tiếp của S07. Mux copy stream hình khi tương thích. Nếu picture là full-range yuvj420p, FFmpeg chuyển đúng dải màu sang limited-range yuv420p và encode từ picture đã render. Master WAV được ghép AAC-LC với gain gốc. `profile.aacBitrateKbps` nhận 192, 256 hoặc 320, mặc định 192. Giá trị đã resolve nằm trong manifest, cache key và lệnh mux.
+
+Encoder `s07-render-v2` có thể dùng hình từ cache v1 khi props, môi trường, source renderer, profile hình và master cho cùng key v1, đồng thời bytes cache và log qua kiểm tra. Nếu tệp cache có stream hình limited-range phù hợp, mux mới chỉ copy stream hình đó và lấy audio từ master WAV. Provenance ghi key cache nguồn và checksum của tệp nguồn cùng log. QA vẫn chạy đầy đủ trên MP4 mới.
 
 Runtime xác minh tất cả file ở lần resume theo SHA-256. Render cache dùng cùng props, master, profile, source renderer và môi trường. Chính sách QA là thành phần riêng của fingerprint Runtime, nên khi đổi policy có thể re-QA byte đã render. Khi lập revision chính thức tiếp theo, ghim `previous` tới RenderArtifact đã VERIFIED. Stable ID thuộc timeline và profile. Export xuất bản theo thư mục content-addressed và đổi tên nguyên tử. JSON issue ghi owner và điều kiện resume khi dependency hoặc QA chặn run.
 

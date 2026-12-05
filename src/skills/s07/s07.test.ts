@@ -8,7 +8,8 @@ import type {Step} from '../../orchestrator/runtime.ts';
 import {fixtureSteps} from '../../orchestrator/fixtures.ts';
 import {sha256} from '../s01/input.ts';
 import {tool} from '../s06/media.ts';
-import {validatePair,verifiedMedia} from './input.ts';
+import {resolveAacBitrate,validatePair,verifiedMedia} from './input.ts';
+import {audioEncodeArgs,renderKey} from './render.ts';
 import {verifyReceipt} from './executor.ts';
 import {colorFidelity,levelFidelity,policy,readiness,validateMetadata,verifyReview} from './qa.ts';
 import type {Check} from './qa.ts';
@@ -39,7 +40,7 @@ test('media gate rejects changed, missing, escaped and corrupt media',t=>{
 });
 test('metadata checks reject profile and duration drift',()=>{
   const profile={container:'mp4',video:'h264',pixelFormat:'yuv420p',width:720,height:1280,fpsNumerator:30,
-    fpsDenominator:1,frames:600,audio:'aac',sampleRate:48000,channels:2,fastStart:true};
+    fpsDenominator:1,frames:600,audio:'aac',sampleRate:48000,channels:2,fastStart:true,aacBitrateKbps:192 as const};
   const video={codec_type:'video',codec_name:'h264',pix_fmt:'yuv420p',color_range:'tv',width:720,height:1280,avg_frame_rate:'30/1',nb_read_frames:'600',duration:'20'};
   const audio={codec_type:'audio',codec_name:'aac',sample_rate:'48000',channels:2,duration:'20'};
   const format={format_name:'mov,mp4',duration:'20'};
@@ -47,6 +48,21 @@ test('metadata checks reject profile and duration drift',()=>{
   assert.throws(()=>validateMetadata({streams:[{...video,pix_fmt:'yuvj420p'},audio],format},profile,20),/metadata/);
   assert.throws(()=>validateMetadata({streams:[{...video,color_range:'pc'},audio],format},profile,20),/metadata/);
   assert.throws(()=>validateMetadata({streams:[video,{...audio,duration:'19.9'}],format},profile,20),/duration/);
+});
+test('AAC bitrate defaults to 192, validates supported values and isolates cache and mux provenance',()=>{
+  assert.equal(resolveAacBitrate(),192);
+  for(const value of [null,128,250,384,'256']){
+    assert.throws(()=>resolveAacBitrate(value),/bitrate/);
+  }
+  const environment={platform:process.platform,arch:process.arch,node:'test',renderer:'test',ffmpeg:'test',ffprobe:'test'};
+  const keys=[192,256,320].map(value=>{
+    const bitrate=resolveAacBitrate(value);
+    const input={profile:{aacBitrateKbps:bitrate},pins:{renderPropsSha256:'props',
+      media:[{name:'master-mix.wav',sha256:'master'}]}} as unknown as ReturnType<typeof loadRenderRequest>;
+    assert.deepEqual(audioEncodeArgs(bitrate),['-c:a','aac','-profile:a','aac_low','-b:a',value+'k']);
+    return renderKey(input,environment);
+  });
+  assert.equal(new Set(keys).size,3);
 });
 test('aligned level fidelity accepts AAC-sized differences but rejects proportional gain changes',()=>{
   const reference=Float32Array.from([.1,-.1,.15,-.15,.03,-.03]);

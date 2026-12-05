@@ -8,6 +8,7 @@ import {verifyReceipt} from './executor.ts';
 import {humanDecision,policyFingerprint,sameMedia} from './human-review.ts';
 import {directory} from './render.ts';
 import type {loadRenderRequest} from './input.ts';
+import {resolveAacBitrate} from './input.ts';
 
 type Input=ReturnType<typeof loadRenderRequest>;
 function checkedFiles(folder:string,files:Record<string,Json>){
@@ -27,7 +28,11 @@ export function createHumanReviewStep(input:Input,root:string,runId:string):Step
   requireValid(candidate.stage==='REVIEW_CANDIDATE'&&candidate.productionReady===false&&candidate.approval===null,
     'Review submission requires an unreviewed VERIFIED candidate');
   const receipt=object(candidate.receipt,'Candidate receipt'), manifest=object(candidate.manifest,'Candidate manifest');
-  requireValid(canonical(manifest.pins)===canonical(input.pins)&&canonical(manifest.profile)===canonical(input.profile),
+  const priorProfile=object(manifest.profile,'Candidate render profile');
+  const currentProfile=object(input.profile,'Current render profile');
+  requireValid(canonical(manifest.pins)===canonical(input.pins)&&
+    canonical({...priorProfile,aacBitrateKbps:resolveAacBitrate(priorProfile.aacBitrateKbps)})===
+    canonical({...currentProfile,aacBitrateKbps:resolveAacBitrate(currentProfile.aacBitrateKbps)}),
     'Current dependency pins differ from the candidate');
   const files=object(candidate.files,'Candidate files'), exportKey=string(candidate.exportKey,'Candidate export key');
   requireValid(exportKey===sha256(canonical(files))&&candidate.reviewFingerprint===sha256(canonical({manifest,receipt})),

@@ -16,7 +16,8 @@ export function verifyReceipt(receipt:Record<string,Json>,mp4:string,manifest:st
 }
 export function createS07(input:Input,env:Environment,root:string,runId:string):Step{
   const key=renderKey(input,env);
-  const identity=sha256('S07:'+input.pins.timeline.id+':'+canonical(input.profile)).slice(0,32);
+  const {aacBitrateKbps:_bitrate,...pictureProfile}=input.profile;
+  const identity=sha256('S07:'+input.pins.timeline.id+':'+canonical(pictureProfile)).slice(0,32);
   const id=identity.slice(0,8)+'-'+identity.slice(8,12)+'-5'+identity.slice(13,16)+'-8'+identity.slice(17,20)+'-'+identity.slice(20);
   requireValid(!input.previous||input.previous.ref.id===id,'Previous RenderArtifact belongs to another timeline or profile');
   const revision=input.previous?input.previous.ref.revision+1:1;
