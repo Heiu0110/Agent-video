@@ -23,7 +23,9 @@
     "test:s05": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s05/s05.test.ts",
     "render:edit": "remotion render src/skills/s05/preview-entry.tsx EditorialPreview --codec=h264",
     "s06:run": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/skills/s06/cli.ts",
-    "test:s06": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s06/s06.test.ts"
+    "test:s06": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s06/s06.test.ts",
+    "s07:run": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/skills/s07/cli.ts",
+    "test:s07": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test src/skills/s07/s07.test.ts"
   },
   "dependencies": {
     "react": "19.2.0",

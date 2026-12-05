@@ -12,14 +12,15 @@ export const revisionValid = (value: unknown): value is number =>
 export const equal = (a: Json, b: Json) => canonical(a) === canonical(b);
 const parse = (bytes: Buffer) => JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
 
-export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03' | 'S04' | 'S05' | 'S06',
-  kind: 'Script' | 'Storyboard' | 'AssetManifest' | 'MotionSpec' | 'EditTimeline' | 'AudioCaptionBundle', schemaVersion: number) {
+export function loadPinnedArtifact(root: string, value: Json, skill: 'S01' | 'S02' | 'S03' | 'S04' | 'S05' | 'S06' | 'S07',
+  kind: 'Script' | 'Storyboard' | 'AssetManifest' | 'MotionSpec' | 'EditTimeline' | 'AudioCaptionBundle' | 'RenderArtifact', schemaVersion: number) {
   const pin = object(value, kind + ' pin');
   const id = string(pin.id, kind + ' ID');
   const revision = pin.revision;
   const exportSha256 = string(pin.exportSha256, 'Script export SHA-256');
   const artifactSha256 = string(pin.artifactSha256, 'Script artifact SHA-256');
-  requireValid(uuidPattern.test(id) && revisionValid(revision) && digestPattern.test(exportSha256) &&
+  const validId=kind==='RenderArtifact'?/^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/.test(id):uuidPattern.test(id);
+  requireValid(validId && revisionValid(revision) && digestPattern.test(exportSha256) &&
     digestPattern.test(artifactSha256), 'Invalid ' + kind + ' pin');
   const scriptBytes = readInput(root, string(pin.file, 'Script export file'));
   requireValid(sha256(scriptBytes) === exportSha256, kind + ' export checksum mismatch');

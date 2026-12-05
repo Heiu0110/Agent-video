@@ -49,6 +49,7 @@ export type Step = {
   shouldSkip?: (context: Context) => string | undefined;
   execute: (context: Context) => Artifact;
   validate: (artifact: Artifact, context: Context) => void;
+  verifyRenderReceipt?: (artifact: Artifact) => void;
 };
 
 type Problem = {kind: ErrorKind; message: string};
@@ -206,6 +207,9 @@ function validate(step: Step, artifact: Artifact, context: Context): void {
     'Simulation cannot issue production QA evidence');
   }
   step.validate(structuredClone(artifact), structuredClone(context));
+  if (step.skillId === 'S07' && context.mode === 'EXECUTION') {
+    step.verifyRenderReceipt!(structuredClone(artifact));
+  }
 }
 
 function order(steps: readonly Step[]): Step[] {
@@ -273,7 +277,8 @@ export function run(options: Options) {
         return true;
       });
       const executorUnavailable = step.mode !== options.mode;
-      const qaUnavailable = step.skillId === 'S07' && options.mode === 'EXECUTION';
+      const qaUnavailable = step.skillId === 'S07' && options.mode === 'EXECUTION' &&
+        (step.kind !== 'RenderArtifact' || !step.verifyRenderReceipt);
       const fingerprint = hash(canonical({
         runtime: 1, key: step.key, skillId: step.skillId, version: step.version, kind: step.kind,
         schemas: [...step.schemaVersions], mode: options.mode, policy: options.policy, input: step.input,
