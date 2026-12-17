@@ -6,6 +6,7 @@ import {quantizeFrame,rate} from './dsp.ts';
 import {requireMappedShot} from './input.ts';
 import type {Doc,loadAudioRequest} from './input.ts';
 import type {AudioAsset,Recipe} from './providers.ts';
+import {resolveVoiceClaim} from './coverage.ts';
 
 type Input=ReturnType<typeof loadAudioRequest>;
 export const roles=['VOICE','MUSIC','AMBIENCE','SFX'] as const;
@@ -67,7 +68,10 @@ export function compileAudio(input:Input){
     requireValid(ref&&ref.revision===c.segmentRevision,'Audio source segment mismatch');
     const related=records(shot.audio??[],'Approved audio intent').some(a=>records(a.sourceRefs,'Audio refs')
       .some(s=>s.id===ref.id&&s.revision===ref.revision));
-    requireValid(related,'Audio cue is outside approved shot audio intent');
+    const pictureRef=records(shot.sourceRefs??[],'Shot source refs').some(s=>
+      s.id===ref.id&&s.revision===ref.revision&&s.text===ref.text);
+    requireValid(related||(role!=='VOICE'&&input.plan.soundDesign!==undefined&&pictureRef),
+      'Audio cue is outside approved shot audio intent');
     const endFrame=integer(c.endFrame??input.map.totalFrames,frame+1,input.map.totalFrames,'cue limit frame');
     if(role==='VOICE'){
       for(let f=frame+1;f<endFrame;f++) requireMappedShot(input.map,f,shotKey);
@@ -80,7 +84,7 @@ export function compileAudio(input:Input){
     const pan=num(c.pan??0,-1,1,'pan'),gainDb=num(c.gainDb??0,-70,6,'gain');
     const fadeIn=integer(c.fadeIn??0,0,totalSamples,'fade in'),fadeOut=integer(c.fadeOut??0,0,totalSamples,'fade out');
     const reason=string(c.evidence,'Cue event evidence');
-    const spoken=role==='VOICE'?string(ref.text,'Approved spoken content'):null;
+    const spoken=role==='VOICE'?resolveVoiceClaim(input.script,shot,ref.id,ref.revision):null;
     return {id,assetId,role,frame,endFrame,offsetSample,limitSample,sourceStart,sourceEnd,pan,gainDb,fadeIn,fadeOut,event,reason,
       shotRef:{id:string(shot.id,'Shot ID'),key:shotKey,revision:shot.revision},
       segmentRef:{id:string(ref.id,'Segment ID'),revision:Number(ref.revision)},spoken};

@@ -1,0 +1,86 @@
+import {canonical} from '../../orchestrator/runtime.ts';
+import {list, object, requireValid, sha256, string} from '../s01/input.ts';
+import {decodeWav, rate, stats} from './dsp.ts';
+import {narrationExcerpts} from './narration.ts';
+import type {Doc} from './input.ts';
+import type {Json} from '../../orchestrator/runtime.ts';
+
+export const voices = [
+  {id:'VN_F01', preset:'Ngọc Linh', language:'vi-VN', provider:'vieneu', casting:'B02_APPROVED'},
+  {id:'VN_M01', preset:'Xuân Vĩnh', language:'vi-VN', provider:'vieneu', casting:'B02_APPROVED'},
+  {id:'EN_US_F01', preset:'af_heart', language:'en-US', provider:'kokoro', casting:'CANDIDATE'},
+  {id:'EN_US_M01', preset:'am_michael', language:'en-US', provider:'kokoro', casting:'CANDIDATE'},
+  {id:'EN_GB_F01', preset:'bf_emma', language:'en-GB', provider:'kokoro', casting:'CANDIDATE'},
+  {id:'EN_GB_M01', preset:'bm_george', language:'en-GB', provider:'kokoro', casting:'CANDIDATE'},
+] as const;
+
+export const deliveryProfiles = {
+  neutral:{englishPace:1,pauseAfterMs:0},
+  'english-education':{englishPace:.9,pauseAfterMs:2000},
+  'bilingual-education':{englishPace:.92,pauseAfterMs:1400},
+  storytelling:{englishPace:.95,pauseAfterMs:700},
+  'fairy-tale':{englishPace:.93,pauseAfterMs:850},
+  folklore:{englishPace:.95,pauseAfterMs:800},
+  'news-explainer':{englishPace:1.05,pauseAfterMs:300},
+  conversation:{englishPace:1,pauseAfterMs:250},
+} as const;
+
+export function castVoicePlan(value:Json, approved?:Doc){
+  const plan=object(value,'SPP voicePlan');
+  const assigned=new Map<string,typeof voices[number]>();
+  const ids=new Set<string>();
+  const rows=list(plan.segments,'Voice segments');
+  return rows.map(row=>{
+    const entry=object(row,'Voice segment');
+    const id=string(entry.segmentId,'Segment ID'), sceneId=string(entry.sceneId,'Scene ID');
+    const speakerId=string(entry.speakerId,'Speaker ID'), text=string(entry.exactSpokenText,'Exact spoken text');
+    requireValid(!ids.has(id)&&text.trim()===text&&/\S/u.test(text),'Duplicate segment ID or invalid spoken text');
+    ids.add(id);
+    if(approved){
+      const matches=list(approved.segments,'Approved segments').map(x=>object(x,'Source segment'))
+        .filter(x=>x.id===id&&x.revision===entry.segmentRevision);
+      requireValid(matches.length===1&&narrationExcerpts(approved,matches[0]).includes(text),
+        'Exact spoken text must match approved S01 segment and revision: '+id);
+    }
+    const selected=entry.voicePreference==null?null:voices.find(v=>v.id===entry.voicePreference);
+    const requestedLocale=string(entry.language??plan.language??selected?.language??'en','Language').toLowerCase();
+    const locale=requestedLocale==='en'&&selected?.language.startsWith('en-')?selected.language.toLowerCase():requestedLocale;
+    const language=({'en':'en-US','en-us':'en-US','en-gb':'en-GB','vi':'vi-VN','vi-vn':'vi-VN'} as Record<string,string>)[locale];
+    requireValid(['vi-VN','en-US','en-GB'].includes(language)&&entry.codeSwitch!==true,
+      'Use separate approved monolingual segments or imported narration for mixed speech');
+    requireValid(!language.startsWith('en-')||!/[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/iu.test(text),
+      'Possible language mismatch; confirm approved segment language');
+    const key=JSON.stringify([speakerId,language]);
+    const existing=assigned.get(key);
+    requireValid(entry.voicePreference==null||selected?.language===language,'Voice preference does not match language');
+    requireValid(!existing||!selected||existing.id===selected.id,'Conflicting casting for speaker and language');
+    const candidates=voices.filter(v=>v.language===language);
+    const used=new Set([...assigned.values()].map(v=>v.id));
+    const voice=existing??selected??candidates.find(v=>!used.has(v.id))??candidates[0];
+    assigned.set(key,voice);
+    const delivery=string(entry.deliveryProfile??plan.deliveryProfile??'neutral','Delivery profile');
+    requireValid(Object.hasOwn(deliveryProfiles,delivery),'Unknown delivery profile: '+delivery);
+    const defaults=deliveryProfiles[delivery as keyof typeof deliveryProfiles];
+    const pace=entry.speakingPace??(voice.provider==='vieneu'?1:defaults.englishPace);
+    const pauseMs=entry.pauseAfterMs??defaults.pauseAfterMs;
+    requireValid(typeof pace==='number'&&Number.isFinite(pace)&&pace>=.75&&pace<=1.25,'Invalid speaking pace');
+    requireValid(typeof pauseMs==='number'&&Number.isSafeInteger(pauseMs)&&pauseMs>=0&&pauseMs<=15000,'Invalid pause');
+    const direction={tone:string(entry.tone??'neutral','Tone'),emotion:string(entry.emotion??'neutral','Emotion')};
+    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction};
+  });
+}
+
+export function voiceCacheKey(segment:ReturnType<typeof castVoicePlan>[number], providerPin:string, take=0){
+  return sha256(canonical({version:'voice-engine-v1',segment,providerPin,take}));
+}
+
+export function technicalSpeechQa(bytes:Buffer){
+  const pcm=decodeWav(bytes), measurement=stats(pcm);
+  let positiveClipping=false;
+  for(const v of pcm) if(v>=32767/32768){positiveClipping=true;break;}
+  const interiorSilence=measurement.silence.filter(s=>s.startSample>0&&s.endSample<measurement.sampleFrames);
+  return {decode:'PASS',sampleRate:rate,channels:2,seconds:measurement.sampleFrames/rate,...measurement,interiorSilence,
+    technical:measurement.peakDbFS!==null&&!positiveClipping&&!measurement.clippedSampleFrames?'PASS':'FAIL',
+    transcript:{missingWords:'NOT_RUN',repeatedWords:'NOT_RUN',languageMatch:'NOT_RUN'},
+    listening:{pronunciation:'NOT_RUN',speakerConsistency:'NOT_RUN',naturalness:'NOT_RUN'}};
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -6,15 +7,17 @@ import {test} from 'node:test';
 import {canonical,run} from '../../orchestrator/runtime.ts';
 import {fixtureSteps} from '../../orchestrator/fixtures.ts';
 import {sha256} from '../s01/input.ts';
+import {resolvePreviewTool} from '../s04/preview-qa.ts';
 import {checkAlignment} from '../s05/editorial.ts';
 import {renderCaptions,phrases} from './captions.ts';
 import {decodeWav,encodeWav,place,quantizeFrame,rate,stats} from './dsp.ts';
 import {validateTimingHandoff,requireStage,requireMappedShot} from './input.ts';
 import {checkAudioDuration,tool} from './media.ts';
 import {renderAsset} from './providers.ts';
-import {alignmentFeedback,checkCueWindow,mismatchDiagnostic} from './planner.ts';
-import {classifyAudioClaim,requiredCoverage,verifyCoverageSignals} from './coverage.ts';
-import {audioRelease,checkAudioApproval,verifyFreezeReuse} from './executor.ts';
+import {alignmentFeedback,checkCueWindow,compileAudio,mismatchDiagnostic} from './planner.ts';
+import {classifyAudioClaim,requiredCoverage,resolveVoiceClaim,verifyCoverageSignals} from './coverage.ts';
+import {audioRelease,checkAudioApproval,createS06,verifyFreezeReuse} from './executor.ts';
+import {approvedSoundDesign,soundDesignPreview} from './sound-design.ts';
 const digest='a'.repeat(64);
 
 test('final review candidate has no handoff and FINAL still requires matching approval',()=>{
@@ -76,6 +79,144 @@ test('explicit source silence is valid while unclassified claims request review'
   assert.throws(()=>requiredCoverage(coverageFixture(['Follow the director’s note']),plan),/REVIEW_REQUIRED/);
   assert.equal(classifyAudioClaim('Optional music').status,'OPTIONAL');
   assert.throws(()=>requiredCoverage(coverageFixture(['Music: instrumental']),coveragePlan('VOICE')),/role does not match/);
+});
+
+const spoken='Một giọt nước nhỏ thức dậy trên chiếc lá.';
+function narrationFixture(){
+  const text='00–06 giây:\nGiọt nước nằm trên lá.\nLời dẫn: "'+spoken+'"';
+  const input=coverageFixture([text],'VOICE_REQUIRED');
+  const segment={id:'segment-0',revision:1,key:'leaf',text,sourceRef:{key:'script',sha256:digest}};
+  const claim={basis:'SOURCE',text:spoken,sourceRefs:[segment]};
+  const shot={key:'s1',audio:[claim]};
+  input.script.segments=[segment];
+  input.script.annotations=[{kind:'narration',basis:'SOURCE',value:spoken,
+    evidence:[{segmentKey:'leaf',sourceKey:'script',sha256:digest,quote:spoken}]}];
+  input.board.scenes=[{shots:[shot]}];
+  return {input,segment,claim,shot};
+}
+
+test('Vietnamese exact narrated excerpt resolves without inline keyword and supplies caption text',()=>{
+  const {input,shot}=narrationFixture();
+  assert.equal(classifyAudioClaim(spoken).status,'UNCERTAIN');
+  assert.equal(requiredCoverage(input,coveragePlan('VOICE')).requirements[0].role,'VOICE');
+  const text=resolveVoiceClaim(input.script,shot,'segment-0',1);
+  const captions=renderCaptions([{startFrame:0,endFrame:60,segmentId:'segment-0',segmentRevision:1,text}],180,30,1);
+  assert.match(captions,/Một giọt nước nhỏ thức dậy trên chiếc lá\./);
+  assert.doesNotMatch(captions,/00–06|Lời dẫn:|nằm trên lá/);
+});
+
+test('narration rejects ambiguous claims, incorrect references and changed words',()=>{
+  const {input,shot,claim,segment}=narrationFixture();
+  assert.throws(()=>resolveVoiceClaim(input.script,{...shot,audio:[claim,claim]},segment.id,1),/exactly one/);
+  assert.throws(()=>resolveVoiceClaim(input.script,shot,'wrong',1),/ID or revision/);
+  assert.throws(()=>resolveVoiceClaim(input.script,shot,segment.id,2),/ID or revision/);
+  assert.throws(()=>resolveVoiceClaim(input.script,{...shot,audio:[{...claim,text:'Giọt nước nằm trên lá.'}]},segment.id,1),/exactly one/);
+  assert.throws(()=>resolveVoiceClaim(input.script,{...shot,audio:[{...claim,text:'Một giọt nước khác.'}]},segment.id,1),/not traceable/i);
+  assert.throws(()=>resolveVoiceClaim(input.script,{...shot,audio:[{...claim,sourceRefs:[{...segment,revision:2}]}]},segment.id,1),/disagrees/);
+});
+
+test('sound design binds every added cue, source permissions and upstream fingerprint to approval',()=>{
+  const root=mkdtempSync(join(tmpdir(),'agent-video-s06-design-'));
+  try{
+    const {input}=narrationFixture();
+    const instruction='Use an instrumental background and soft water effects.';
+    writeFileSync(join(root,'instruction.txt'),instruction);
+    const voice=coveragePlan('VOICE').cues[0];
+    const music={...voice,id:'music',role:'MUSIC' as const,assetId:'score',frame:0,gainDb:-22};
+    const plan={...coveragePlan('VOICE'),cues:[voice,music],
+      assets:[{id:'score',provider:'PROCEDURAL',recipe:'MUSIC',source:'Original score',license:'Project use',seed:42,frames:1600}]} as
+      unknown as Parameters<typeof requiredCoverage>[1];
+    const design={instruction:{file:'instruction.txt',sha256:sha256(instruction)},excerpt:instruction,
+      events:[{cueId:'music',shotKey:'s1',segmentId:'segment-0',segmentRevision:1,frame:0,description:'Opening leaf'}],
+      approval:null as null|{reviewer:string;fingerprint:string}};
+    const bound={...input,root,scriptRef:{id:'script'},storyboardRef:{id:'board'},motionRef:{id:'motion'},
+      timelineRef:{id:'edit',reviewFingerprint:digest},renderPropsSha256:digest,preview:{sha256:digest},
+      plan:{soundDesign:design}} as unknown as Parameters<typeof soundDesignPreview>[0];
+    const preview=soundDesignPreview(bound,plan)!;
+    assert.throws(()=>approvedSoundDesign(bound,plan),/approval required/);
+    assert.throws(()=>requiredCoverage(bound,plan),/role does not match/);
+    design.approval={reviewer:'FIXTURE',fingerprint:preview.fingerprint};
+    const approved=approvedSoundDesign(bound,plan)!;
+    assert.equal(requiredCoverage(bound,plan,new Set(approved.content.events.map(e=>e.cueId))).requirements[0].role,'VOICE');
+    assert.throws(()=>approvedSoundDesign(bound,{...plan,cues:[voice,{...music,gainDb:-21}]}),/fingerprint mismatch/);
+    assert.throws(()=>approvedSoundDesign({...bound,timelineRef:{...bound.timelineRef,reviewFingerprint:'b'.repeat(64)}},plan),/fingerprint mismatch/);
+    assert.throws(()=>approvedSoundDesign(bound,{...plan,assets:[{...plan.assets[0],license:''}]}),/license is required/);
+    design.events[0].frame=1;
+    assert.throws(()=>approvedSoundDesign(bound,plan),/does not bind/);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('legacy B01 music and sound claims keep source-backed coverage without supplemental approval',()=>{
+  const input=coverageFixture(['Tiếng nước chảy xuyên suốt phù hợp với diễn biến.',
+    'Nhạc nền nhẹ nhàng, tạo cảm giác hành trình và kết thúc tự nhiên.']);
+  const sfx=coveragePlan();
+  const music={...coveragePlan('MUSIC').cues[0],id:'music',segmentRef:{id:'segment-1',revision:1}};
+  assert.deepEqual(requiredCoverage(input,{...sfx,cues:[...sfx.cues,music]}).requirements.map(r=>r.role),['SFX','MUSIC']);
+});
+
+test('executor keeps verified sound design coverage through a fresh mix',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'agent-video-s06-mix-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const picture=join(root,'picture.mp4');
+  const frame=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR4nGOIIBEwjGoY1TB8NQAAWrwIEE+snLMAAAAASUVORK5CYII=','base64');
+  const encode=spawnSync(resolvePreviewTool('ffmpeg'),['-v','error','-f','image2pipe','-vcodec','png',
+    '-framerate','30','-i','pipe:0','-c:v','libx264','-pix_fmt','yuv420p',picture],
+    {input:Buffer.concat(Array(30).fill(frame)),encoding:'utf8',windowsHide:true,timeout:30000});
+  assert.equal(encode.status,0,encode.stderr??encode.error?.message);
+  const wav=encodeWav(Float32Array.from({length:rate*2},(_,i)=>.08*Math.sin(i*.04)));
+  writeFileSync(join(root,'tone.wav'),wav);
+  const instruction='Add licensed sound design for the shot.';
+  writeFileSync(join(root,'instruction.txt'),instruction);
+  const makeInput=(tracks:readonly string[],legacy=false)=>{
+    const {input,shot}=narrationFixture();
+    if(legacy){
+      const sourceRef={id:'segment-0',revision:1,text:'Music: instrumental'};
+      input.script.segments=[sourceRef];
+      input.board.scenes=[{shots:[{...shot,id:'shot-1',revision:1,
+        audio:[{basis:'SOURCE',text:'Music: instrumental',sourceRefs:[sourceRef]}]}]}];
+    }else input.board.scenes=[{shots:[{...shot,id:'shot-1',revision:1}]}];
+    const roles=legacy?tracks:['VOICE',...tracks];
+    return {...input,root,state:'PROVISIONAL',approval:null,reuseMedia:false,previous:null,reviewCandidate:false,
+      audioIntent:legacy?'AUDIO':'VOICE_REQUIRED',timeline:{state:'DRAFT',reviewCycle:1},
+      preview:{file:'picture.mp4',sha256:sha256(readFileSync(picture))},
+      timelineRef:{id:'edit',revision:1,exportSha256:digest,reviewFingerprint:digest},
+      scriptRef:{id:'script'},storyboardRef:{id:'board'},motionRef:{id:'motion'},renderPropsSha256:digest,
+      map:{totalFrames:30,clips:[{id:'clip',shotKey:'s1',source:{startFrame:0,endFrame:30},
+        timeline:{startFrame:0,endFrame:30},kind:'CLIP',reason:null}],gaps:[],transitions:[]},
+      plan:{feedbackRound:1,assets:[{id:'tone',provider:'IMPORTED',file:'tone.wav',sha256:sha256(wav),
+        source:'Synthetic test tone',license:'Test fixture'}],cues:roles.map(role=>({id:role.toLowerCase(),assetId:'tone',
+        role,frame:0,endFrame:30,shotKey:'s1',segmentId:'segment-0',segmentRevision:1,gainDb:-16,evidence:'Fixture onset'})),
+        ...(!legacy?{soundDesign:{instruction:{file:'instruction.txt',sha256:sha256(instruction)},excerpt:instruction,
+          events:tracks.map(role=>({cueId:role.toLowerCase(),shotKey:'s1',segmentId:'segment-0',segmentRevision:1,
+            frame:0,description:'Fixture shot onset'})),approval:null}}:{})}
+    } as unknown as Parameters<typeof createS06>[0];
+  };
+  for(const tracks of [['MUSIC'],['AMBIENCE'],['SFX'],['MUSIC','AMBIENCE','SFX']]){
+    await t.test(tracks.join(' + '),()=>{
+      const input=makeInput(tracks), id=tracks.join('-').toLowerCase();
+      const preview=soundDesignPreview(input,compileAudio(input))!;
+      Object.assign(input.plan.soundDesign!,{approval:{reviewer:'FIXTURE',fingerprint:preview.fingerprint}});
+      const result=run({root,runId:id,mode:'EXECUTION',policy:'test',steps:[createS06(input,root,id)]});
+      assert.equal(result.steps[0].state,'VERIFIED',JSON.stringify(result.steps[0].issue));
+      const artifact=JSON.parse(readFileSync(join(root,'EXECUTION',id,'artifacts',result.steps[0].ref!.sha256+'.json'),'utf8'));
+      assert.equal(artifact.data.bundle.reviewContent.soundDesign.fingerprint,preview.fingerprint);
+      assert.equal(artifact.data.bundle.reviewContent.coverage.cueSignals.length,tracks.length+1);
+      assert.equal(artifact.data.result.mux.fullDecode,'PASS');
+    });
+  }
+  await t.test('rejects missing approval and altered gain before mixing',()=>{
+    const input=makeInput(['MUSIC']);
+    const preview=soundDesignPreview(input,compileAudio(input))!;
+    assert.throws(()=>createS06(input,root,'unapproved'),{kind:'REVIEW',message:'Sound design approval required'});
+    Object.assign(input.plan.soundDesign!,{approval:{reviewer:'FIXTURE',fingerprint:preview.fingerprint}});
+    Object.assign((input.plan.cues as object[])[1],{gainDb:-15});
+    assert.throws(()=>createS06(input,root,'tampered'),{kind:'REVIEW',message:'Sound design approval fingerprint mismatch'});
+  });
+  await t.test('legacy source-backed music executes without supplemental approval',()=>{
+    const input=makeInput(['MUSIC'],true), id='legacy';
+    const result=run({root,runId:id,mode:'EXECUTION',policy:'test',steps:[createS06(input,root,id)]});
+    assert.equal(result.steps[0].state,'VERIFIED',JSON.stringify(result.steps[0].issue));
+  });
 });
 
 test('overflow diagnostic carries measured bounds and a valid S05 mismatch packet',()=>{

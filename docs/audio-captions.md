@@ -21,6 +21,14 @@ Audio request có pin `script`, `storyboard`, `motion`, `timeline` theo hợp đ
 
 Feedback thoại ghim ID, revision và export SHA-256 của DRAFT, mode, kết quả, lượt 1–2 và `producer: S06`. Pin JSON cung cấp checksum theo đúng hợp đồng S05. Khi chưa vừa cửa sổ, runner chặn mix và báo số sample vượt biên. Pilot không thoại chỉ có báo cáo provisional music/SFX alignment. S05 giữ quyền đổi timeline và freeze.
 
+### Lời dẫn và đề xuất sound design
+
+S06 nhận diện lời dẫn khi claim SOURCE của shot khớp nguyên văn một annotation `narration` hoặc `dialogue` có bằng chứng SOURCE trong đúng segment Script đã duyệt. Một dòng trích dẫn riêng như `Lời dẫn: "…"` trong segment đã ghim cũng là bằng chứng, với cùng quy tắc so khớp claim. Các đoạn nhiều nghĩa hoặc không khớp giữ cổng review. Phân loại keyword cũ vẫn được dùng cho claim legacy. Caption và hint lấy phần lời đọc đã xác minh. Cue caption giữ phạm vi theo số sample đã giải mã. Word-level alignment vẫn `NOT_RUN`.
+
+Để bổ sung MUSIC, AMBIENCE hoặc SFX khi storyboard chỉ có lời dẫn, khai báo `plan.soundDesign` với `instruction: {file,sha256}`, `excerpt` nguyên văn chỉ dẫn của người dùng và `events` gồm `cueId, shotKey, segmentId, segmentRevision, frame, description`. Ghim nguồn, quyền sử dụng và checksum của tệp đã nhập trong `plan.assets`. Mỗi cue ngoài VOICE cần đúng một event và tham chiếu đúng shot đang hiển thị. Chạy `npm.cmd run s06:run -- output/request.json --sound-design-preview` để kiểm tra phạm vi và xuất fingerprint. Chỉ sau khi được duyệt mới thêm `soundDesign.approval: {reviewer,fingerprint}`. Fingerprint ghim toàn bộ plan đã biên dịch, chỉ dẫn, event, nguồn và picture. Approval này cho phép thực thi plan, còn nghiệm thu mix vẫn dùng fingerprint của bundle PROVISIONAL.
+
+`plan.compatibilityProbe: true` chạy PROVISIONAL chỉ với VOICE để kiểm tra tích hợp. Probe không phát alignment feedback, không mở handoff và media của probe không được dùng lại cho handoff. Các run thoại hoặc sound design dùng fingerprint runtime `s06-v1.2` và review policy `s06-audio-review-v3`. Luồng legacy không thoại và không dùng sound design bổ sung giữ phiên bản v1.1 và review policy v2.
+
 ## QA
 
 FFprobe xác nhận định dạng/duration. FFmpeg full decode master và preview, đo LUFS/true peak bằng loudnorm ở chế độ phân tích. Receipt ghim timeline, audio plan, master, MP4, policy và hash packet video. Preview mux AAC dùng video stream copy, kiểm hash payload và timestamp từng packet. Cue onset là sample đầu vượt -60 dBFS sau gain và fade, dung sai một frame tại FPS của timeline. Receipt phân biệt sai số đặt cue với cảm nhận nghe/xem. Caption fixture và WAV/MP3 import test phục vụ kiểm thử, không xác nhận naturalness hay chất lượng sản xuất.

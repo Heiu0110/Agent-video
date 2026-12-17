@@ -6,21 +6,31 @@ import {object,requireValid,sha256} from '../s01/input.ts';
 import {verifyArtifact} from '../s01/executor.ts';
 import {createS06,mediaPath} from './executor.ts';
 import {json,loadAudioRequest,loadSources} from './input.ts';
-import {earlyVoice,mismatchPrefix,records} from './planner.ts';
+import {compileAudio,earlyVoice,mismatchPrefix,records} from './planner.ts';
 import {phrases} from './captions.ts';
-import {assertVoiceClaim} from './coverage.ts';
+import {requiredCoverage,resolveVoiceClaim} from './coverage.ts';
+import {soundDesignPreview} from './sound-design.ts';
 
 const root='output/orchestrator-runs';
 try{
   const [path,option,...rest]=process.argv.slice(2);
-  requireValid(path&&!rest.length,'Usage: npm run s06:run -- <request.json> [run-id|--voice-timing]');
+  requireValid(path&&!rest.length,'Usage: npm run s06:run -- <request.json> [run-id|--voice-timing|--sound-design-preview]');
   if(option==='--voice-timing'){
     const file=realpathSync(path), request=json(readFileSync(file));
     const sources=loadSources(dirname(file),request);
     const voiceTiming=earlyVoice(request,sources);
     const shots=records(sources.board.scenes,'Scenes').flatMap(scene=>records(scene.shots,'Shots'));
-    for(const cue of voiceTiming) assertVoiceClaim(shots.find(s=>s.id===cue.shotRef.id)!,cue.segmentId,cue.segmentRevision);
-    console.log(JSON.stringify({mode:'ESTIMATED',voiceTiming:voiceTiming.map(v=>({...v,phrases:phrases(v.text)}))},null,2));
+    console.log(JSON.stringify({mode:'ESTIMATED',voiceTiming:voiceTiming.map(v=>{
+      const text=resolveVoiceClaim(sources.script,shots.find(s=>s.id===v.shotRef.id)!,v.segmentId,v.segmentRevision);
+      return {...v,text,phrases:phrases(text)};
+    })},null,2));
+  }else if(option==='--sound-design-preview'){
+    const input=loadAudioRequest(path), plan=compileAudio(input);
+    const preview=soundDesignPreview(input,plan);
+    requireValid(preview&&!input.reuseMedia&&input.approval===null&&input.plan.compatibilityProbe===undefined,
+      'Sound design preview requires a proposed plan');
+    requiredCoverage(input,plan,new Set(preview.content.events.map(event=>event.cueId)));
+    console.log(JSON.stringify(preview,null,2));
   }else{
     const input=loadAudioRequest(path),runId=option??randomUUID();
     const runResult=run({root,runId,mode:'EXECUTION',policy:'s06-audio-review-v1',steps:[createS06(input,root,runId)]});

@@ -1,5 +1,15 @@
 # R01.1 — Data Contracts S01–S07
 
+R10.3 bổ sung lựa chọn `productionHandoff.policy` trong metadata SPP, giữ nguyên Canonical Script và schema native. ACP-1.0 thêm capability `director-approval`. PFR-1.0 có các trường tùy theo mode `productionPolicy`, `creativeApproval`, `creativeIssue`, `creativeReviewFingerprint`, `delegatedDecisions` và `humanPlayback`. Các consumer ENGINEERING vẫn dùng các trường cũ.
+
+## Giao tiếp Scriptwriter R10.1
+
+**SPP-1.0** dùng JSON UTF-8 tại biên production brief. Adapter cũng nhận Canonical Script thuần TXT/Markdown. JSON có `version: "SPP-1.0"` và `canonicalScript` là chuỗi nguyên văn. Các object bắt buộc là `productionBrief`, `sceneProductionDirection`, `voicePlan`, `audioDirection`, `captionsAndOnScreenText`, `productionHandoff`. `characterBible` và `sourceNotes` là object tùy chọn. `capabilityRequirements` là mảng `{id, priority}`, với priority `REQUIRED` hoặc `OPTIONAL`. Metadata được giữ nguyên để Master đọc. Nội dung S01 chỉ lấy từ `canonicalScript`, dưới source key `canonical`. Scriptwriter cung cấp ước tính, direction và yêu cầu. Native validator và media thật cung cấp Runtime ID, fingerprint, checksum artifact, timing đo và bằng chứng bàn giao.
+
+**ACP-1.0** xuất qua `npm.cmd run production:run -- profile`. Entry gồm ID, trạng thái, input/output, giới hạn, dependency, evidence và baseline. Required unknown hoặc unsupported chặn run. Required partial trả `CONDITIONAL_READY` và phương án trong trường giới hạn để Master cùng người dùng chốt direction. Optional unknown được báo trong feedback và không chặn.
+
+**PFR-1.0** xuất tại `output/production/<run-id>/feedback.json`. Gồm tham chiếu và digest source, phiên bản ACP, trạng thái, task hoàn tất và pin, capability thiếu, issue nguồn riêng với issue thực thi, phạm vi ảnh hưởng, timing thoại thực tế nếu có, điều chỉnh script đề xuất, QA và giới hạn. Trường timing trống khi chưa có bằng chứng. Issue của executor được giữ nguyên đủ để định tuyến về đúng Skill.
+
 Các trách nhiệm đã duyệt nằm trong [kiến trúc R00.3](architecture.md). Tài liệu này đề xuất tên trường, định dạng và quy tắc validation cho pipeline. [S01](story-intelligence.md), [S02](storyboard-director.md) và [S03](visual-asset-designer.md) triển khai các hợp đồng tối thiểu cho Script, Storyboard và AssetManifest vector. [S04](motion-director.md) và [S05](video-editor.md) triển khai hợp đồng V1 cho MotionSpec và EditTimeline. [S06](audio-captions.md) triển khai hợp đồng V1 cho VoiceTiming và AudioCaptionBundle PROVISIONAL/FINAL. [S07](render-qa.md) triển khai RenderArtifact, RenderManifest và QAReceipt cho ứng viên review. FoundationDemo chỉ kiểm chứng đường chạy Remotion trên Windows.
 
 ## Định danh, phiên bản và nguồn gốc

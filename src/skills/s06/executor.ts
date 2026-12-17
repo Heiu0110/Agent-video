@@ -15,6 +15,7 @@ import type {Doc,loadAudioRequest} from './input.ts';
 import {requiredCoverage,verifyCoverageSignals} from './coverage.ts';
 import type {CueSignal} from './coverage.ts';
 import type {Role} from './planner.ts';
+import {approvedSoundDesign} from './sound-design.ts';
 
 type Input=ReturnType<typeof loadAudioRequest>;
 type Result=Omit<ReturnType<typeof buildMix>,'isolatedSignals'>&{isolatedSignals?:CueSignal[]};
@@ -35,7 +36,8 @@ function checkPinnedInputs(input:Input,plan:ReturnType<typeof compileAudio>){
   }
 }
 
-function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof compileAudio>){
+function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof compileAudio>,
+  coverage:ReturnType<typeof requiredCoverage>){
   const parent=join(root,'EXECUTION',runId,'media');
   mkdirSync(parent,{recursive:true});
   requireValid(realpathSync(parent)===resolve(parent),'Redirected S06 media location');
@@ -77,7 +79,7 @@ function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof co
     for(const stem of stems.values()) for(let i=0;i<master.length;i++) master[i]+=stem[i];
     const masterPeak=stats(master);
     requireValid(masterPeak.clippedSampleFrames===0,'Premaster clipping detected');
-    verifyCoverageSignals(requiredCoverage(input,plan),plan,timings,master,stems,isolatedSignals);
+    verifyCoverageSignals(coverage,plan,timings,master,stems,isolatedSignals);
     const media:{name:string;sha256:string;bytes:number}[]=[];
     const save=(name:string,bytes:Buffer)=>{
       const checksum=sha256(bytes), path=mediaPath(root,runId,checksum,name), dir=resolve(path,'..');
@@ -119,7 +121,7 @@ function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof co
       timeline:{startFrame:c.frame,endFrame:c.endFrame},durationFrames:Math.ceil(c.count*input.fpsNumerator/(rate*input.fpsDenominator)),
       storyboardRef:input.storyboardRef,motionRef:input.motionRef,unit:'SEGMENT',wordTiming:'NOT_RUN',phrases:phrases(c.spoken!),
       silence:stats(bank.get(c.assetId)!.samples.slice(c.sourceStart*2,c.end*2)).silence}));
-    const feedback=voices.length&&input.state==='PROVISIONAL' ? alignmentFeedback(input.timeline,input.timelineRef,
+    const feedback=voices.length&&input.state==='PROVISIONAL'&&input.plan.compatibilityProbe!==true ? alignmentFeedback(input.timeline,input.timelineRef,
       integer(input.plan.feedbackRound,1,2,'Feedback round'),'MEASURED','ALIGNED'):null;
     const meters=Array.from({length:120},(_,i)=>{
       const start=Math.floor(i*plan.totalSamples/120),end=Math.floor((i+1)*plan.totalSamples/120);
@@ -164,7 +166,7 @@ function recheckTiming(plan:ReturnType<typeof compileAudio>,result:Result){
 }
 
 function makeBundle(input:Input,runId:string,at:string,id:string,plan:ReturnType<typeof compileAudio>,result:Result,
-  coverage:ReturnType<typeof verifyCoverageSignals>,freezeEvidence:Json):
+  coverage:ReturnType<typeof verifyCoverageSignals>,freezeEvidence:Json,soundDesign:ReturnType<typeof approvedSoundDesign>):
   Record<string,Json>&{id:string;revision:number}{
   const master=result.media.find(m=>m.name==='master-mix.wav')!, preview=result.media.find(m=>m.name==='audio-preview.mp4')!;
   const receipt={policy:qaPolicy,timelineRef:input.timelineRef,sourceVideoSha256:input.preview.sha256,
@@ -178,7 +180,12 @@ function makeBundle(input:Input,runId:string,at:string,id:string,plan:ReturnType
       mediaMeasurements:'REUSED_VERIFIED_BYTES',timingAndCoverage:'RECHECKED'}})};
   const tracks=roles.map(role=>({role,stem:result.media.find(m=>m.name===role.toLowerCase()+'.wav')??null,
     cues:plan.cues.filter(c=>c.role===role)}));
-  const reviewContent={policy:'s06-audio-review-v2',timelineRef:input.timelineRef,scriptRef:input.scriptRef,
+  const compatibilityProbe=input.plan.compatibilityProbe===true;
+  const reviewContent={policy:soundDesign||compatibilityProbe||plan.cues.some(c=>c.role==='VOICE')?'s06-audio-review-v3':'s06-audio-review-v2',
+    ...(compatibilityProbe?{evaluationScope:'VOICE_ONLY_COMPATIBILITY_PROBE'}:{}),
+    ...(soundDesign?{soundDesign:{fingerprint:soundDesign.fingerprint,approval:soundDesign.approval,
+      instruction:soundDesign.content.instruction,events:soundDesign.content.events}}:{}),
+    timelineRef:input.timelineRef,scriptRef:input.scriptRef,
     storyboardRef:input.storyboardRef,motionRef:input.motionRef,state:input.state,audioIntent:input.audioIntent,tracks,
     audioAssets:result.assetEvidence,captions:result.captions,
     alignment:{timings:result.timings,eventOnsetMethod:result.isolatedSignals?'ISOLATED_POST_PROCESS':'LEGACY_PRE_PAN_AND_MIX'},
@@ -208,7 +215,7 @@ function makeBundle(input:Input,runId:string,at:string,id:string,plan:ReturnType
       captions:result.captions.length?'SEGMENT_ALIGNED':'NOT_APPLICABLE',captionReason:result.captions.length?null:'No approved spoken cues',
       voiceNaturalness:'NOT_RUN',speechClarity:'NOT_RUN',wordLevelAlignment:'NOT_RUN',
       transcriptReview:'NOT_RUN',pronunciation:'NOT_RUN',perceptualAvSync:'NOT_RUN',
-      handoff:stage.handoff}};
+      handoff:compatibilityProbe?{...stage.handoff,provisionalAlignmentReady:false}:stage.handoff}};
 }
 
 export function audioRelease(state:string,reviewCandidate:boolean,approval:ReturnType<typeof checkAudioApproval>){
@@ -256,11 +263,21 @@ export function createS06(input:Input,root:string,runId:string):Step{
   const {root:_root,script:_script,board:_board,motionContent:_motion,preview,...pins}=input;
   const plan=compileAudio(input);
   checkPinnedInputs(input,plan);
+  const soundDesign=approvedSoundDesign(input,plan);
+  const compatibilityProbe=input.plan.compatibilityProbe===true;
+  requireValid(input.plan.compatibilityProbe===undefined||compatibilityProbe,'Invalid compatibility probe flag');
+  requireValid(!compatibilityProbe||(input.state==='PROVISIONAL'&&!input.reuseMedia&&input.approval===null&&
+    !soundDesign&&plan.cues.length>0&&plan.cues.every(c=>c.role==='VOICE')),
+  'Compatibility probe requires unapproved PROVISIONAL voice-only execution');
+  const authorizedCues=new Set(soundDesign?.content.events.map(event=>event.cueId));
   const reuse=input.reuseMedia?(()=>{
     const previous=input.previous!;
     const data=object(previous.artifactData,'Previous audio artifact');
     const result=object(data.result,'Previous media evidence') as unknown as Result;
     const review=object(previous.document.reviewContent,'Previous audio review');
+    requireValid(review.evaluationScope!=='VOICE_ONLY_COMPATIBILITY_PROBE','Compatibility probe media cannot be reused for handoff');
+    const reviewedDesign=review.soundDesign===undefined?null:object(review.soundDesign,'Previous sound design');
+    requireValid((reviewedDesign?.fingerprint??null)===(soundDesign?.fingerprint??null),'Previous sound design approval differs');
     const qa=object(review.previewQa,'Previous audio receipt');
     const priorTimeline=input.reuseFromTimeline;
     let freezeEvidence:Json=null;
@@ -295,20 +312,22 @@ export function createS06(input:Input,root:string,runId:string):Step{
   const verify=(result:Result)=>{
     const evidence=readVerifiedMedia(root,mediaRunId,result,plan,input.map.totalFrames);
     if(reuse?.freezeEvidence) recheckTiming(plan,result);
-    return verifyCoverageSignals(requiredCoverage(input,plan),plan,result.timings,evidence.master,evidence.stems,result.isolatedSignals);
+    return verifyCoverageSignals(requiredCoverage(input,plan,authorizedCues),plan,result.timings,evidence.master,evidence.stems,result.isolatedSignals);
   };
-  return {key:'S06',skillId:'S06',mode:'EXECUTION',kind:'AudioCaptionBundle',version:'s06-v1.1',schemaVersions:[1],dependencies:[],
+  const upgraded=compatibilityProbe||!!soundDesign||plan.cues.some(c=>c.role==='VOICE');
+  return {key:'S06',skillId:'S06',mode:'EXECUTION',kind:'AudioCaptionBundle',version:upgraded?'s06-v1.2':'s06-v1.1',schemaVersions:[1],dependencies:[],
     retrySafe:true,input:{plan,timelineRef:pins.timelineRef,scriptRef:pins.scriptRef,storyboardRef:pins.storyboardRef,
       motionRef:pins.motionRef,previous:pins.previous,state:pins.state,approval:pins.approval,audioIntent:pins.audioIntent,
       feedbackRound:input.plan.feedbackRound??null,previewSha256:preview.sha256,reuseMedia:input.reuseMedia,
+      ...(upgraded?{compatibilityProbe,soundDesign: soundDesign?{fingerprint:soundDesign.fingerprint,approval:soundDesign.approval}:null}:{}),
       ...(input.state==='FINAL'?{reviewCandidate:input.reviewCandidate,reuseFromTimeline:input.reuseFromTimeline?.ref??null,
         renderPropsSha256:input.renderPropsSha256}:{}),runId},
     execute(){
-      requiredCoverage(input,plan);
-      const result=reuse?.result??buildMix(input,root,runId,plan);
+      const coverageRequirements=requiredCoverage(input,plan,authorizedCues);
+      const result=reuse?.result??buildMix(input,root,runId,plan,coverageRequirements);
       const coverage=verify(result);
       const id=input.previous?.ref.id??randomUUID();
-      const bundle=makeBundle(input,runId,new Date().toISOString(),id,plan,result,coverage,reuse?.freezeEvidence??null);
+      const bundle=makeBundle(input,runId,new Date().toISOString(),id,plan,result,coverage,reuse?.freezeEvidence??null,soundDesign);
       return {kind:'AudioCaptionBundle',schemaVersion:1,id,revision:bundle.revision,
         provenance:{mode:'EXECUTION',inputs:{}},data:{bundle,plan,result,mediaRunId}};
     },
@@ -319,7 +338,7 @@ export function createS06(input:Input,root:string,runId:string):Step{
       const t=string(object(bundle.provenance,'Audio provenance').createdAt,'Audio timestamp');
       requireValid(Number.isFinite(Date.parse(t))&&new Date(t).toISOString()===t,'Invalid audio timestamp');
       if(reuse) requireValid(equal(result,reuse.result),'Reused media metadata mismatch');
-      const expected=makeBundle(input,runId,t,artifact.id,plan,result,verify(result),reuse?.freezeEvidence??null);
+      const expected=makeBundle(input,runId,t,artifact.id,plan,result,verify(result),reuse?.freezeEvidence??null,soundDesign);
       requireValid(expected.revision===artifact.revision&&equal(expected,bundle),'Audio bundle mismatch');
     }};
 }

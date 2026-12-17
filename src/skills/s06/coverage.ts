@@ -3,6 +3,7 @@ import {requireValid,string} from '../s01/input.ts';
 import {evaluateEdit} from '../s05/engine.ts';
 import {quantizeFrame} from './dsp.ts';
 import {records} from './planner.ts';
+import {exactNarration,narrationExcerpts} from './narration.ts';
 import type {loadAudioRequest,Doc} from './input.ts';
 import type {Role,compileAudio} from './planner.ts';
 
@@ -29,7 +30,7 @@ export function classifyAudioClaim(text:string):{status:'REQUIRED'|'OPTIONAL'|'S
   return {status:/^(?:tùy chọn|có thể|optional|may use)(?:\s|:|$)/u.test(value)?'OPTIONAL':'REQUIRED',roles};
 }
 
-function verifiedClaim(approved:Map<unknown,Doc>,claim:Doc){
+function verifiedClaim(script:Doc,approved:Map<unknown,Doc>,claim:Doc){
   const text=string(claim.text,'Approved audio claim');
   const refs=records(claim.sourceRefs,'Audio claim segments').map(ref=>{
     const segment=approved.get(ref.id);
@@ -40,18 +41,38 @@ function verifiedClaim(approved:Map<unknown,Doc>,claim:Doc){
   if(!records(claim.sourceRefs,'Audio claim segments').some(r=>typeof r.text==='string'&&r.text.includes(text))){
     throw new StepError('REVIEW','Audio claim text is not traceable to the approved source');
   }
-  return {text,refs,...classifyAudioClaim(text)};
+  const excerpts=refs.filter(ref=>exactNarration(script,approved.get(ref.id)!,text)!==null);
+  if(excerpts.length>1) throw new StepError('REVIEW','Ambiguous approved narration source');
+  const classified=classifyAudioClaim(text);
+  if(excerpts.length){
+    if(refs.length!==1||classified.status==='SILENT'){
+      throw new StepError('REVIEW','Conflicting approved narration claim');
+    }
+    return {text,refs,status:'REQUIRED' as const,roles:['VOICE' as const]};
+  }
+  return {text,refs,...classified};
 }
 
-export function assertVoiceClaim(shot:Doc,segmentId:unknown,segmentRevision:unknown){
-  const voice=records(shot.audio??[],'Approved shot audio').some(claim=>
-    classifyAudioClaim(string(claim.text,'Audio claim')).roles.includes('VOICE')&&
-    records(claim.sourceRefs,'Voice refs').some(ref=>ref.id===segmentId&&ref.revision===segmentRevision&&
-      typeof ref.text==='string'&&!classifyAudioClaim(ref.text).roles.some(role=>role!=='VOICE')));
-  if(!voice) throw new StepError('REVIEW','VOICE cue needs an approved spoken source, separate from music and SFX');
+export function resolveVoiceClaim(script:Doc,shot:Doc,segmentId:unknown,segmentRevision:unknown){
+  const approved=new Map(records(script.segments,'Approved script segments').map(s=>[s.id,s]));
+  const segment=typeof segmentId==='string'?approved.get(segmentId):undefined;
+  if(!segment||segment.revision!==segmentRevision) throw new StepError('REVIEW','Voice segment ID or revision mismatch');
+  const matches=records(shot.audio??[],'Approved shot audio').map(claim=>verifiedClaim(script,approved,claim))
+    .filter(claim=>claim.roles.includes('VOICE')&&claim.refs.some(ref=>ref.id===segmentId&&ref.revision===segmentRevision));
+  if(matches.length!==1||matches[0].roles.length!==1){
+    throw new StepError('REVIEW','VOICE cue needs exactly one approved spoken source, separate from music and SFX');
+  }
+  const [claim]=matches;
+  const exact=exactNarration(script,segment,claim.text);
+  if(exact!==null) return exact;
+  if(narrationExcerpts(script,segment).length||classifyAudioClaim(segment.text as string).roles.some(role=>role!=='VOICE')||
+    claim.refs.length!==1||claim.text.includes('\n')){
+    throw new StepError('REVIEW','VOICE cue does not resolve to exact approved narration');
+  }
+  return claim.text.replace(/^(?:lời dẫn|lời thoại|giọng đọc|narration|dialogue|voiceover|voice-over|voice)\s*:\s*/iu,'');
 }
 
-export function requiredCoverage(input:Input,plan:Plan){
+export function requiredCoverage(input:Input,plan:Plan,authorizedCues:ReadonlySet<string>=new Set()){
   const segments=new Map(records(input.script.segments,'Approved script segments').map(s=>[s.id,s]));
   const shots=records(input.board.scenes,'Scenes').flatMap(s=>records(s.shots,'Shots'));
   const active=new Map<string,number[]>();
@@ -62,7 +83,7 @@ export function requiredCoverage(input:Input,plan:Plan){
   const requirements=shots.flatMap(shot=>{
     const key=string(shot.key,'Shot key'),frames=active.get(key);
     if(!frames?.length) return [];
-    return records(shot.audio??[],'Approved shot audio').map(claim=>({shotKey:key,frames,...verifiedClaim(segments,claim)}));
+    return records(shot.audio??[],'Approved shot audio').map(claim=>({shotKey:key,frames,...verifiedClaim(input.script,segments,claim)}));
   });
   // Global audio instructions must stay traceable through the approved shot claims.
   for(const claim of records(input.board.constraints??[],'Storyboard constraints')){
@@ -83,10 +104,10 @@ export function requiredCoverage(input:Input,plan:Plan){
   for(const cue of plan.cues){
     const matching=requirements.filter(r=>r.shotKey===cue.shotRef.key&&
       r.refs.some(ref=>ref.id===cue.segmentRef.id&&ref.revision===cue.segmentRef.revision));
-    if(!matching.some(r=>r.roles.includes(cue.role))) {
+    if(!matching.some(r=>r.roles.includes(cue.role))&&!(cue.role!=='VOICE'&&authorizedCues.has(cue.id))) {
       throw new StepError('REVIEW','Audio cue role does not match approved source claim: '+cue.id);
     }
-    if(cue.role==='VOICE') assertVoiceClaim(shots.find(s=>s.key===cue.shotRef.key)!,cue.segmentRef.id,cue.segmentRef.revision);
+    if(cue.role==='VOICE') resolveVoiceClaim(input.script,shots.find(s=>s.key===cue.shotRef.key)!,cue.segmentRef.id,cue.segmentRef.revision);
   }
   if(input.audioIntent==='SILENT'){
     if(plan.cues.length||requirements.some(r=>r.roles.length)){

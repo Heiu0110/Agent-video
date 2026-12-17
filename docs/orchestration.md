@@ -1,5 +1,31 @@
 # R01.1 — Master Agent Orchestration
 
+## DIRECTOR R10.3
+
+Master chọn ENGINEERING cho debug và kiểm chứng theo Skill, hoặc DIRECTOR cho sản xuất theo ủy quyền. CLI mặc định ENGINEERING khi không có policy trong SPP hoặc flag. Policy tường minh trong CLI được ưu tiên. PRODUCTION chưa kích hoạt.
+
+`production:run -- plan <run-id> <script> <requests.json> --policy=DIRECTOR` xuất Creative Review Package. Package ghim run, canonical script, direction và các request do Master soạn. Để chạy, đặt file consent sau `requests.json`, gồm `{decision:"APPROVE_AND_DELEGATE", reviewer, fingerprint}`. Master chỉ tạo file từ approval thực tế tại cổng review. Repo Local dùng trust boundary tương tự native manifests, không có chữ ký reviewer độc lập.
+
+| Loại quyết định | Bằng chứng bắt buộc |
+| --- | --- |
+| Human creative approval | Người dùng xác nhận đúng package và quyền delegate. Không nhận native approval trong Director templates |
+| Technical validation | Runtime và native validators. PASS không thay thế creative consent |
+| Delegated creative decision | Package còn hiệu lực, request đúng phạm vi, pin hợp lệ, preview kỹ thuật nếu bắt buộc. Native compatibility field ghi DIRECTOR_DELEGATE, PFR giữ người cấp quyền và fingerprint |
+| Approval reuse | Cùng task request, policy, creative direction và upstream fingerprints. S05 freeze dùng fingerprint DRAFT và native kiểm tương đương. S06 FINAL tái sử dụng media qua native cross-freeze verification, rồi ghi quyết định theo fingerprint FINAL |
+| Final human playback | S07 candidate giữ trạng thái chờ. Con người duyệt đúng MP4 và QA policy qua native review contract |
+
+Package mới cần duyệt khi script, creative request, timing hoặc pin media thay đổi. Khi có package mới hợp lệ, các task giữ nguyên request và pins có thể reuse. Review lại tập trung vào phần đổi. Hai cổng human là mục tiêu khi đầy đủ request và bằng chứng đã ghim. Preview hoặc direction chưa sẵn sàng có thể cần bổ sung và review package lại; CLI chưa tự render motion/editorial preview. Native sound-design consent riêng vẫn áp dụng nếu được yêu cầu.
+
+## Production Coordinator R10.1
+
+`npm.cmd run production:run -- plan <run-id> <script>` in preflight và graph. `npm.cmd run production:run -- run <run-id> <script> [requests.json]` gọi native CLI. Map `requests.json` dùng các key `s01`, `s02`, `s03`, `s04`, `s05-draft`, `s06-provisional`, `s05-freeze`, `s06-final`, `s07` và value là request native do Master soạn. Các đường dẫn tương đối trong request tính từ workspace `output/`. Coordinator ghép Canonical Script, pin artifact upstream và state theo task. Master cung cấp plan sáng tạo, mốc và preview chứng minh, receipt liên quan, cùng approval hợp lệ theo từng Skill. S05/S06 giữ quy trình alignment, freeze và finalization gốc. Có thể gửi request candidate, nhận pin trong PFR, rồi bổ sung approval và lineage theo contract native ở lượt sau.
+
+Mỗi run dùng một khóa ghi và checkpoint có checksum. Coordinator xác minh export, Runtime artifact, checkpoint và media của task khi tái sử dụng. Request fingerprint ghim dependency đã xác minh. Request thay đổi sẽ tạo một native run riêng, bảo toàn lịch sử. Bước hợp lệ mà request và dependency không đổi được reuse. Native Runtime tiếp tục sở hữu retry budget đã lưu trong checkpoint, giới hạn ba attempts với lỗi đủ điều kiện. Coordinator không tự retry bằng run ID khác. Sau khi tiến trình bị ngắt cứng, Master cần xác minh PID đã dừng trước khi xử lý writer lock còn sót; hai tầng checkpoint được lưu riêng.
+
+Trong ENGINEERING, dừng để cung cấp plan, approval hoặc giải quyết blocker theo PFR. S07 dừng ở REVIEW_CANDIDATE. Human Playback Review tiếp tục theo CLI native sau khi người dùng cung cấp bằng chứng. Xem policy DIRECTOR R10.3 ở trên.
+
+Master có thể dùng native Codex subagents cho phân tích hoặc dự thảo độc lập. Mặc định tối đa hai task đồng thời, mỗi task có ID, role, mục tiêu, pin đầu vào, context riêng, vùng ghi, đầu ra, tiêu chí và retry budget. Scratch path riêng theo task. Master quyết định merge, xác minh checksum và là writer duy nhất của approved state. Repo không cần API native delegation trong TypeScript.
+
 ## Phạm vi và ranh giới quyền
 
 **Đã chốt ở R00.3** — [Kiến trúc S01–S07](architecture.md) quy định quyền sở hữu nghiệp vụ. S01 đọc, gộp và chuẩn hóa kịch bản được cung cấp, giữ ý nghĩa và nguồn. S03 sở hữu identity lock, layer, pivot và vùng khóa. S05 sở hữu timeline và pacing, S06 sở hữu audio và captions, S07 sở hữu render và QA. V02 Multi-Style thuộc giai đoạn mở rộng.
