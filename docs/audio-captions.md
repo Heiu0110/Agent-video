@@ -44,3 +44,7 @@ Coverage report ghi lịch đặt cue, tín hiệu từ cue đã áp dụng gain
 Sau khi S05 freeze, S06 nhận request `state: "FINAL"`, `reviewCandidate: true`, không có approval. Để dùng media cũ, ghim bundle PROVISIONAL đã duyệt vào `previous`, DRAFT đã duyệt vào `reuseFromTimeline`, bật `reuseMedia` và ghim timeline FROZEN vào `timeline`. Chỉ chấp nhận FROZEN kế tiếp trực tiếp của đúng DRAFT, cùng nội dung editorial, render props, picture checksum, audio plan và pin nguồn. Receipt cho FROZEN ghim receipt PROVISIONAL và ghi riêng kết quả kiểm lại timing, sample count, mapping và coverage. Kết quả đo media được tái sử dụng khi checksum khớp.
 
 Bundle `FINAL_CANDIDATE` có `handoff.ready: false`. Review content ghim phạm vi FINAL để fingerprint có thể được duyệt cho đúng nội dung đó. Sau khi người dùng duyệt, request FINAL ghim candidate vào `previous`, giữ `reuseMedia` và bỏ `reviewCandidate` cùng `reuseFromTimeline`. Approval phải khớp fingerprint mới. Vietnamese TTS và benchmark thoại để R09. Full CLI dialogue feedback loop và continuous playback cần bằng chứng thực thi riêng.
+
+## Bàn giao burn-in R10.5
+
+S06 giữ exact caption, segment revision và frame range trong AudioCaptionBundle FINAL. S07 dùng các cue này và [Typography Direction](typography.md) để vẽ trên picture đã chốt. Chữ giáo dục và bản dịch xuất hiện theo direction đã duyệt. SRT và segment alignment giữ contract hiện tại.

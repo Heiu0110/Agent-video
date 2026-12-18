@@ -46,7 +46,7 @@ export function createHumanReviewStep(input:Input,root:string,runId:string):Step
   requireValid(canonical(json(captured['render-manifest.json']))===canonical(manifest)&&
     canonical(json(captured['qa-receipt.json']))===canonical(receipt),'Candidate technical receipt bytes disagree');
   const record=json(input.humanReview!.bytes);
-  const decision=humanDecision(record,candidate,'EXECUTION',Boolean(input.srt));
+  const decision=humanDecision(record,candidate,'EXECUTION',Boolean(input.srt||input.typography));
   const revision=ref.revision+1;
   requireValid(Number.isSafeInteger(revision),'Invalid review revision');
   const validation={state:decision.stage,technical:'PASS',approval:decision.evidence.decision,

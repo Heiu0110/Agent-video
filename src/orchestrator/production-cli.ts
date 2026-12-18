@@ -12,6 +12,7 @@ import type {TaskId} from './production-plan.ts';
 import {canonical} from './runtime.ts';
 import type {Json} from './runtime.ts';
 import {creativeAuthorization, creativePackage, delegatedDecision, directorVersion, selectPolicy} from './director-policy.ts';
+import {educationalDirection} from '../typography/planning.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string};
 type Journal = Partial<Record<TaskId, Entry>>;
@@ -80,7 +81,9 @@ function main() {
   requireValid((command === 'plan' || command === 'run') && runId && /^[a-z0-9][a-z0-9-]{0,47}$/.test(runId) &&
     source && !extra.length, 'Usage: production:run -- (plan|run) <run-id> <script.txt|.md|.json> [requests.json], or profile');
   const brief = adaptScript(basename(source), readFileSync(source));
-  const templates = requests ? object(JSON.parse(front(requests)), 'Engineering requests') : {};
+  const submitted = requests ? object(JSON.parse(front(requests)), 'Engineering requests') : {};
+  const education=educationalDirection(brief.script,brief.metadata.captionsAndOnScreenText,submitted);
+  const templates=education.templates;
   requireValid(Object.keys(templates).every(key => taskIds.some(id => id === key)), 'Unknown production task request');
   const graph = taskIds.map(id => ({id, skill: productionTasks[id].skill, dependencies: dependencies(id), gate: productionTasks[id].gate}));
   const policy = selectPolicy(brief, policyArg?.slice('--policy='.length));
@@ -88,6 +91,7 @@ function main() {
   const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates) : null;
   const plan = {policy, reference: brief.reference, metadata: brief.metadata,
     requirements: brief.assessments, preflight: brief.status, tasks: graph,
+    educationalGraphics:{mapped:education.mapped,suggestions:education.suggestions},
     ...(creative ? {creativeReviewPackage: creative} : {})};
   if (command === 'plan') {
     console.log(encode(plan).trimEnd());
@@ -183,6 +187,20 @@ function main() {
             if (id === 's07') {
               bind('approvedAudioRequest', journal['s06-final']?.requestFile);
               bind('audioQa', fromTask('s06-final', 'technical-qa-receipt.json'));
+              if(request.typography!==undefined){
+                const typography=object(request.typography,'Delegated typography');
+                requireValid(typography.approval===undefined,'Director typography approval comes from Creative Review Package');
+                const directions=object(typography.direction,'Delegated typography direction');
+                const audio=object(pins['s06-final'],'Approved audio pin');
+                const receipt=object(JSON.parse(front(resolve('output',fromTask('s06-final','technical-qa-receipt.json')))),
+                  'Approved audio receipt');
+                requireValid((directions.pictureSha256===undefined||directions.pictureSha256===receipt.sourceVideoSha256)&&
+                  (directions.audioFingerprint===undefined||directions.audioFingerprint===audio.reviewFingerprint),
+                  'Delegated typography dependency pin mismatch');
+                const direction={...directions,pictureSha256:receipt.sourceVideoSha256,audioFingerprint:audio.reviewFingerprint};
+                request.typography={direction,approval:{reviewer:'DIRECTOR_DELEGATE',fingerprint:sha256(canonical(direction)),
+                  creativeFingerprint:authority.fingerprint}};
+              }
             }
           }
           checkRequestFiles(request);

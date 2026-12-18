@@ -41,3 +41,7 @@ Xem frame đầu, giữa và cuối mỗi shot. Kiểm tra điểm tiếp xúc v
 
 - **Shot 2 · S03** — `layer-coat--split.svg` gộp vỏ và mép nứt. Variant hạt nguyên ở shot 1 có silhouette khác. Phần mở vết nứt trong shot 2 cần một layer mép hoặc mảnh vỏ độc lập, khớp với silhouette và điểm nối đầu rễ của vỏ hiện tại. Giữ shot 2 ở mức hạt căng và reveal đầu rễ trong khi chờ quyết định asset.
 - **Shot 4 · S03** — `layer-premium-earth--terrain.svg` gộp mặt đất, sườn đồi và các tầng đất. Đề xuất hai mảng mép đất nhỏ có thể dịch độc lập và một tâm mặt đất có khe tại điểm xuyên của mầm. Giữ nguyên phần nền còn lại. Pilot chỉ điều chỉnh nhịp uốn của mầm trong khi chờ các layer cục bộ.
+
+## Motion graphic giáo dục (R10.6)
+
+[Visual Direction và Motion Intelligence](visual-motion.md) mô tả registry và sampler S04 dùng với EditorialPreview. Motion nguồn, shot range và các asset pin đã duyệt vẫn theo MotionSpec.

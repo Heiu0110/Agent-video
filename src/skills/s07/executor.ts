@@ -49,14 +49,18 @@ export function createS07(input:Input,env:Environment,root:string,runId:string):
       const rendered=renderPicture(input,env,root,key);
       const parent=directory(join(root,'EXECUTION',runId,'exports')), temp=mkdtempSync(join(parent,'qa-'));
       try{
-        const qa=evaluate(input,rendered.video,temp);
+        const qa=evaluate(input,rendered.video,temp,input.typography?rendered.picture:undefined);
         const payloads=['final-video.mp4','render-manifest.json','qa-receipt.json','review-preview.json','qa-report.md',
           'validation-report.json','issue-report.json','audio-measurements.json','render-log.json','contact-sheet.bmp',
-          ...(existsSync(join(temp,'cut-boundaries.bmp'))?['cut-boundaries.bmp']:[]),...(input.srt?['captions.srt']:[])];
+          ...(existsSync(join(temp,'cut-boundaries.bmp'))?['cut-boundaries.bmp']:[]),...(input.srt?['captions.srt']:[]),
+          ...(input.typography?['typography-report.json']:[])];
         const manifest={kind:'RenderManifest',schemaVersion:1,pins:input.pins,profile:input.profile,
-          captions:{policy:'approved-s06-srt-v1',mode:input.srt?'SIDECAR':'NOT_APPLICABLE',burnIn:'NOT_IMPLEMENTED'},
+          captions:input.typography?{policy:'TYPOGRAPHY-1.0',mode:input.typography.captionDelivery==='SIDECAR'?
+            (input.srt?'SIDECAR':'NOT_APPLICABLE'):(input.srt?'BURN_IN_AND_SIDECAR':'BURN_IN'),
+            educationalOverlay:true,fingerprint:input.typography.fingerprint}:
+            {policy:'approved-s06-srt-v1',mode:input.srt?'SIDECAR':'NOT_APPLICABLE',burnIn:'NOT_IMPLEMENTED'},
           provenance:rendered.record};
-        const receipt={kind:'QAReceipt',schemaVersion:1,mode:'EXECUTION',policy,evaluator:'s07-v1',environment:env,
+        const receipt={kind:'QAReceipt',schemaVersion:1,mode:'EXECUTION',policy,evaluator:input.typography?'s07-v1-typography':'s07-v1',environment:env,
           artifactSha256:rendered.record.mp4Sha256,manifestSha256:sha256(json(manifest)),
           technical:'PASS',productionReady:readiness(qa.checks,false),checks:qa.checks};
         const fingerprint=sha256(canonical({manifest,receipt} as unknown as Json));
@@ -75,7 +79,11 @@ export function createS07(input:Input,env:Environment,root:string,runId:string):
         save('issue-report.json',issues);
         writeFileSync(join(temp,'qa-report.md'),['# S07 QA','',...qa.checks.map(c=>'- '+c.id+' — '+c.status+' · '+c.reason),''].join('\n'));
         if(input.srt)writeFileSync(join(temp,'captions.srt'),input.srt,{flag:'wx'});
+        if(input.typography)save('typography-report.json',{fingerprint:input.typography.fingerprint,
+          fontPins:input.typography.fontPins,cues:input.typography.overlay.cues,protectedZones:input.typography.protectedZones,
+          evidence:'Remotion font load and glyph bounds; final frame comparison',humanReview:'NOT_RUN'});
         for(const name of ['approved.gray','final.gray','approved.rgb','final.rgb','decoded.wav'])rmSync(join(temp,name));
+        if(input.typography)for(const name of ['typography-approved.gray','typography-approved.rgb'])rmSync(join(temp,name));
         const files=Object.fromEntries(payloads.map(name=>[name,sha256(readFileSync(join(temp,name)))]));
         const exportKey=sha256(canonical(files));
         const data={kind:'RenderArtifact',id,revision,schemaVersion:1,stage:'REVIEW_CANDIDATE',render:'PASS',

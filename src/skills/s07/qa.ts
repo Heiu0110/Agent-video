@@ -1,10 +1,11 @@
-import {closeSync,fstatSync,openSync,readFileSync,readSync,writeFileSync} from 'node:fs';
+import {closeSync,fstatSync,openSync,readFileSync,readSync,writeFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
 import {canonical} from '../../orchestrator/runtime.ts';
 import {requireValid,sha256} from '../s01/input.ts';
 import {decodeWav} from '../s06/dsp.ts';
 import {tool} from '../s06/media.ts';
 import type {loadRenderRequest} from './input.ts';
+import {activeAt,cueBounds} from '../../typography/layout.ts';
 
 type Input=ReturnType<typeof loadRenderRequest>;
 export const policy='s07-qa-v01.3';
@@ -90,7 +91,7 @@ export function validateMetadata(info:{streams:Record<string,unknown>[];format:R
   return {video:v,audio:a,container:info.format};
 }
 
-export function evaluate(input:Input,video:string,folder:string){
+export function evaluate(input:Input,video:string,folder:string,renderedTypography?:string){
   const profile=input.profile, frameCount=profile.frames, frameTime=profile.fpsDenominator/profile.fpsNumerator;
   const probe=(args:string[])=>JSON.parse(tool('ffprobe',['-v','error',...args,'-of','json',video]).stdout);
   const fields='stream=codec_type,codec_name,width,height,pix_fmt,color_range,avg_frame_rate,nb_read_frames,duration,sample_rate,channels:format=format_name,duration';
@@ -120,14 +121,42 @@ export function evaluate(input:Input,video:string,folder:string){
       '-fps_mode','passthrough','-c:v','rawvideo','-threads','1','-f','image2pipe',target]);
     return target;
   };
+  const reference=(name:string,filter:string,w:number,h:number,channels:number)=>{
+    const path=sample(input.picture,name,filter);
+    if(!input.typography)return path;
+    requireValid(renderedTypography,'Typography comparison requires the pinned Remotion intermediate');
+    const overlayPath=sample(renderedTypography,'typography-'+name,filter);
+    const base=openSync(path,'r+'), overlay=openSync(overlayPath,'r');
+    const bytes=w*h*channels;
+    const row=Buffer.alloc(w*channels);
+    try{
+      requireValid(fstatSync(base).size===frameCount*bytes&&fstatSync(overlay).size===frameCount*bytes,
+        'Typography reference frame count mismatch');
+      for(let f=0;f<frameCount;f++){
+        for(const cue of input.typography.overlay.cues.filter(cue=>activeAt(cue,f))){
+          const box=cueBounds(cue,profile.width as number,profile.height as number);
+          const left=Math.floor(box.x*w/Number(profile.width)),right=Math.ceil((box.x+box.width)*w/Number(profile.width));
+          const top=Math.floor(box.y*h/Number(profile.height)),bottom=Math.ceil((box.y+box.height)*h/Number(profile.height));
+          const length=(right-left)*channels;
+          for(let y=top;y<bottom;y++){
+            const position=f*bytes+(y*w+left)*channels;
+            requireValid(readSync(overlay,row,0,length,position)===length,'Missing typography reference pixels');
+            requireValid(writeSync(base,row,0,length,position)===length,'Incomplete typography comparison reference');
+          }
+        }
+      }
+    }finally{closeSync(base);closeSync(overlay);}
+    return path;
+  };
   const lumaFilter='scale=48:86:flags=area,format=gray';
   const final=readFileSync(sample(video,'final.gray',lumaFilter));
-  const approved=readFileSync(sample(input.picture,'approved.gray',lumaFilter)), stride=48*86;
+  const approved=readFileSync(reference('approved.gray',lumaFilter,48,86,1)), stride=48*86;
   requireValid(final.length===frameCount*stride&&approved.length===final.length,'Picture sample count mismatch');
   const unexpectedBlack:number[]=[], unexpectedRepeat:number[]=[], approvedRepeats:number[]=[];
   const cutFrames=Array.from(new Set(input.map.clips.map(c=>c.timeline.startFrame))).filter(n=>n>0);
   const cutWindow=new Set(cutFrames.flatMap(n=>[n-2,n-1,n,n+1,n+2]).filter(n=>n>=0&&n<frameCount));
   const cutSamples:{frame:number;meanAbsoluteLumaError:number}[]=[];
+  let captionFrames=0,worstCaptionLuma=0;
   let worst=0,sum=0;
   for(let f=0;f<frameCount;f++){
     const start=f*stride, end=start+stride;
@@ -135,18 +164,50 @@ export function evaluate(input:Input,video:string,folder:string){
     let delta=0;
     for(let i=0;i<stride;i++) delta+=Math.abs(a[i]-b[i]);
     const avg=delta/stride;
+    const cues=input.typography?.overlay.cues.filter(cue=>activeAt(cue,f))??[];
+    if(cues.length)captionFrames++;
+    for(const cue of cues){
+      const box=cueBounds(cue,Number(profile.width),Number(profile.height));
+      const left=Math.ceil(box.x*48/Number(profile.width)),right=Math.floor((box.x+box.width)*48/Number(profile.width));
+      const top=Math.ceil(box.y*86/Number(profile.height)),bottom=Math.floor((box.y+box.height)*86/Number(profile.height));
+      let error=0,bright=0,missing=0;
+      for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
+        const i=y*48+x;
+        error+=Math.abs(a[i]-b[i]);
+        if(b[i]>=120){bright++;if(a[i]<100)missing++;}
+      }
+      const mean=error/((right-left)*(bottom-top));
+      requireValid(bright>0&&missing/bright<=.15&&mean<=8,'Burn-in glyph samples differ from the Remotion frame: '+cue.id+' frame '+f);
+      worstCaptionLuma=Math.max(worstCaptionLuma,mean);
+    }
     worst=Math.max(worst,avg);sum+=avg;
     if(cutWindow.has(f)||f===0||f===Math.floor(frameCount/2)||f===frameCount-1)cutSamples.push({frame:f,meanAbsoluteLumaError:avg});
     if(a.every(x=>x<20)&&!b.every(x=>x<20)) unexpectedBlack.push(f);
-    if(f&&a.equals(final.subarray(start-stride,start))){
-      if(b.equals(approved.subarray(start-stride,start))) approvedRepeats.push(f);
+    // Picture freeze detection ignores just the authorized overlay on either
+    // frame. Re-encoding may quantize subpixel graphic motion to equal samples.
+    const priorCues=input.typography?.overlay.cues.filter(cue=>activeAt(cue,f-1))??[];
+    const excluded=[...cues,...priorCues].map(cue=>{
+      const box=cueBounds(cue,Number(profile.width),Number(profile.height));
+      return {left:Math.floor(box.x*48/Number(profile.width)),right:Math.ceil((box.x+box.width)*48/Number(profile.width)),
+        top:Math.floor(box.y*86/Number(profile.height)),bottom:Math.ceil((box.y+box.height)*86/Number(profile.height))};
+    });
+    const samePicture=(current:Buffer,prior:Buffer)=>{
+      if(!excluded.length)return current.equals(prior);
+      for(let y=0;y<86;y++)for(let x=0;x<48;x++){
+        const i=y*48+x;
+        if(current[i]!==prior[i]&&!excluded.some(box=>x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom))return false;
+      }
+      return true;
+    };
+    if(f&&samePicture(a,final.subarray(start-stride,start))){
+      if(samePicture(b,approved.subarray(start-stride,start))) approvedRepeats.push(f);
       else if(!input.map.clips.some(c=>c.kind==='HOLD'&&f>=c.timeline.startFrame&&f<c.timeline.endFrame)) unexpectedRepeat.push(f);
     }
   }
   requireValid(worst<=8&&sum/frameCount<=3&&!unexpectedBlack.length&&!unexpectedRepeat.length,
     'Picture comparison failed: '+JSON.stringify({worst,mean:sum/frameCount,unexpectedBlack,unexpectedRepeat}));
   const rgbFilter='scale='+rgbWidth+':'+rgbHeight+':flags=area,format=rgb24';
-  const color=colorFidelity(sample(video,'final.rgb',rgbFilter),sample(input.picture,'approved.rgb',rgbFilter),frameCount);
+  const color=colorFidelity(sample(video,'final.rgb',rgbFilter),reference('approved.rgb',rgbFilter,rgbWidth,rgbHeight,3),frameCount);
   const picture={comparedFrames:frameCount,meanLumaError:sum/frameCount,worstFrameLumaError:worst,color,
     tolerance:{mean:3,perFrame:8},unexpectedBlack,unexpectedRepeat,approvedRepeats,cutSamples};
   const sheet=(name:string,frames:number[],cols:number)=>{
@@ -225,6 +286,9 @@ export function evaluate(input:Input,video:string,folder:string){
   const checks=[check('technical','FFprobe metadata/cadence and full FFmpeg decode',{metadata,cadenceError,fastStart:true},['final-video.mp4']),
     check('picture','All decoded frames compared at 48x86 luma and 96x170 RGB; repeat/black compared to approved picture',picture,['contact-sheet.bmp',...(cutWindow.size?['cut-boundaries.bmp']:[])]),
     check('audio','AAC decoded against approved PCM; aligned RMS and FFmpeg integrated loudness delta; S06 event anchors',audio,['audio-measurements.json']),
+    input.typography?check('captions','Pinned Remotion typography, approved text and frame ranges, and caption-aware picture comparison',
+      {fingerprint:input.typography.fingerprint,cues:input.typography.overlay.cues.length,captionFrames,worstCaptionLuma,
+        sidecarSha256:input.srt?sha256(input.srt):null},['typography-report.json','contact-sheet.bmp']):
     input.srt?check('captions','Approved S06 cue coverage, ranges and SRT',sha256(input.srt),['captions.srt']):
       {id:'captions',required:true,applicable:false,status:'NOT_APPLICABLE' as const,method:'Approved S06 caption applicability',
         measurement:null,evidence:[],reason:'Approved bundle contains no spoken cues or captions'},

@@ -17,6 +17,7 @@ export function creativePackage(runId: string, brief: Brief, templates: Record<s
   for (const [id, value] of Object.entries(templates)) {
     const task = object(value, 'Director task ' + id);
     requireValid(task.approval == null && task.humanReview == null &&
+      (id !== 's07' || task.typography==null || object(task.typography,'Typography direction').approval==null) &&
       (id !== 's01' || object(task.analysis ?? {}, 'Semantic analysis').approval == null),
     'Director task must not supply a native approval: ' + id);
   }

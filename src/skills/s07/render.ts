@@ -30,9 +30,13 @@ export function directory(path:string){
 }
 function cacheKey(input:Input,env:Environment,legacy:boolean){
   const sources=[entry,'src/skills/s05/engine.ts','src/skills/s04/MotionPreview.tsx','src/skills/s04/engine.ts','package-lock.json'];
+  if(input.typography)sources.push('src/typography/layout.ts','src/typography/Typography.tsx','src/typography/education.ts',
+    'src/skills/s04/educational-motion.ts','src/typography/visual-direction.ts');
   const {aacBitrateKbps:_bitrate,...oldProfile}=input.profile;
   return sha256(canonical({version:legacy?'s07-render-v1':encoder,environment:env,profile:legacy?oldProfile:input.profile,props:input.pins.renderPropsSha256,
     master:input.pins.media.find(m=>m.name==='master-mix.wav')!.sha256,
+    ...(input.typography?{typography:input.typography.fingerprint,
+      resolvedOverlay:sha256(canonical(input.typography.overlay.cues))}:{}),
     sources:sources.map(path=>({path,sha256:sha256(readFileSync(path))}))}));
 }
 export function renderKey(input:Input,env:Environment){
@@ -44,6 +48,7 @@ export function audioEncodeArgs(bitrate:Input['profile']['aacBitrateKbps']){
 type Command={command:string[];startedAt:string;endedAt:string;exitCode:number;signal:string|null};
 type RenderRecord={key:string;kind:string;composition:string;environment:Environment;commands:Command[];
   intermediateSha256:string;mp4Sha256:string;encoderVersion?:string;aacBitrateKbps?:number;
+  typographyPropsSha256?:string;
   pictureReuse?:{cacheKey:string;sourceMp4Sha256:string;renderLogSha256:string}};
 function observe(executable:string,args:string[],command:string[],timeout:number){
   const startedAt=new Date().toISOString();
@@ -61,6 +66,9 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
   requireValid(sha256(readFileSync(input.master))===input.pins.media.find(m=>m.name==='master-mix.wav')?.sha256,
     'Approved master WAV changed before render or mux');
   const parent=directory(join(root,'render-cache')), cache=join(parent,key);
+  const approvedProps=JSON.parse(input.props.toString('utf8'));
+  requireValid(!Object.hasOwn(approvedProps,'typography'),'Editorial props cannot supply S07 typography');
+  const composedProps=input.typography?JSON.stringify({...approvedProps,typography:input.typography.overlay}):null;
   const verify=(folder:string,expectedKey:string)=>{
     requireValid(realpathSync(folder)===resolve(folder),'Redirected render cache');
     const paths=['props.json','render-log.json','picture.mp4','final-video.mp4'].map(name=>join(folder,name));
@@ -80,6 +88,11 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
     const result=verify(cache,key),command=result.record.commands.at(-1)!.command;
     requireValid(result.record.encoderVersion===encoder&&result.record.aacBitrateKbps===bitrate&&
       encoding.every((arg,i)=>command[command.indexOf('-c:a')+i]===arg),'Cached AAC configuration differs');
+    if(composedProps){
+      const file=join(cache,'typography-props.json');
+      requireValid(lstatSync(file).isFile()&&sha256(readFileSync(file))===sha256(composedProps)&&
+        result.record.typographyPropsSha256===sha256(composedProps),'Cached typography props differ');
+    }
     return result;
   };
   if(existsSync(cache))return current();
@@ -89,7 +102,7 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
     return result.streams[0] as {pix_fmt?:string;color_range?:string};
   };
   const legacyKey=cacheKey(input,env,true);
-  const legacyFolder=[join(parent,legacyKey+'-limited'),join(parent,legacyKey)].find(existsSync);
+  const legacyFolder=input.typography?undefined:[join(parent,legacyKey+'-limited'),join(parent,legacyKey)].find(existsSync);
   const previous=legacyFolder?verify(legacyFolder,legacyKey):null;
   const priorFormat=previous?videoFormat(previous.video):null;
   const copyPrior=priorFormat?.pix_fmt==='yuv420p'&&priorFormat.color_range==='tv';
@@ -97,10 +110,12 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
   try{
     const props=join(temp,'props.json'),picture=join(temp,'picture.mp4'),video=join(temp,'final-video.mp4');
     writeFileSync(props,input.props,{flag:'wx'});
+    const renderProps=input.typography?join(temp,'typography-props.json'):props;
+    if(composedProps)writeFileSync(renderProps,composedProps,{flag:'wx'});
     const flags=['--codec=h264','--pixel-format=yuv420p','--muted','--log=warn','--concurrency=2'];
     const commands=previous?[...previous.record.commands]:[observe(process.execPath,
-      [cli,'render',entry,composition,picture,'--props='+props,...flags],
-      ['node',cli,'render',entry,composition,'<picture.mp4>','--props=<pinned props>',...flags],12*60*1000)];
+      [cli,'render',entry,composition,picture,'--props='+renderProps,...flags],
+      ['node',cli,'render',entry,composition,'<picture.mp4>',composedProps?'--props=<pinned typography props>':'--props=<pinned props>',...flags],12*60*1000)];
     if(previous)copyFileSync(previous.picture,picture);
     const source=copyPrior?previous!.video:picture;
     const format=copyPrior?priorFormat:videoFormat(picture);
@@ -114,7 +129,7 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
         '-i','<pinned master.wav>',...muxArgs,'<final-video.mp4>'],120000);
     const record:RenderRecord={key,kind:'DIRECTLY_OBSERVED',composition,environment:env,commands:[...commands,mux],
       intermediateSha256:sha256(readFileSync(picture)),mp4Sha256:sha256(readFileSync(video)),
-      encoderVersion:encoder,aacBitrateKbps:bitrate,...(previous?{pictureReuse:{cacheKey:legacyKey,
+      encoderVersion:encoder,aacBitrateKbps:bitrate,...(composedProps?{typographyPropsSha256:sha256(composedProps)}:{}),...(previous?{pictureReuse:{cacheKey:legacyKey,
         sourceMp4Sha256:copyPrior?previous.record.mp4Sha256:previous.record.intermediateSha256,renderLogSha256:previous.logSha256}}:{})};
     writeFileSync(join(temp,'render-log.json'),canonical(record),{flag:'wx'});
     try{renameSync(temp,cache);}catch(error){if(!existsSync(cache))throw error;}

@@ -9,6 +9,7 @@ import {decodeWav} from '../s06/dsp.ts';
 import {renderCaptions} from '../s06/captions.ts';
 import type {Caption} from '../s06/captions.ts';
 import {compileAudio} from '../s06/planner.ts';
+import {resolveTypography} from '../../typography/input.ts';
 
 export function locator(root:string,file:string){
   readInput(root,file);
@@ -100,16 +101,19 @@ export function loadRenderRequest(path:string){
     'Caption coverage or applicability mismatch');
   const srt=renderCaptions(captions as unknown as Caption[],frames,approved.fpsNumerator,approved.fpsDenominator);
   requireValid(srt===result.srt,'Approved sidecar SRT mismatch');
+  const typography=resolveTypography(request.typography,{root,captions:captions as unknown as Caption[],frames,
+    measured:voice,cuts:approved.map.clips.slice(1).map(clip=>clip.timeline.startFrame),fps:approved.fpsNumerator/approved.fpsDenominator,
+    width:Number(width),height:Number(height),pictureSha256:approved.preview.sha256,audioFingerprint:audio.document.reviewFingerprint});
   const pins={audio:audio.ref,audioFingerprint:audio.document.reviewFingerprint,audioRequestSha256:aRequest.sha256,s06QaSha256:receipt.sha256,
     timeline:approved.timelineRef,script:approved.scriptRef,storyboard:approved.storyboardRef,motion:approved.motionRef,
     assets:data.assetManifestRef,renderPropsSha256:props.sha256,mappingSha256:data.mappingSha256,
     pictureSha256:approved.preview.sha256,media:media.map(({name,sha256})=>({name,sha256})),
-    captionsSha256:srt?sha256(srt):null};
+    captionsSha256:srt?sha256(srt):null,...(typography?{typographyFingerprint:typography.fingerprint}:{})};
   const previous=request.previous===undefined?null:loadPinnedArtifact(root,request.previous,'S07','RenderArtifact',1);
   const humanReview=request.humanReview===undefined?null:pin(root,request.humanReview,'Human review record');
   requireValid(!humanReview||(previous&&request.approval===undefined),'Human review requires a pinned candidate and an approval decision inside the review record');
   return {root,profile:expected,pins,props:props.bytes,master:locator(root,master.file),picture:locator(pinsRoot,approved.preview.file),
-    map:approved.map,seconds,srt,coverage:review.coverage,timings:result.timings,
+    map:approved.map,seconds,srt,coverage:review.coverage,timings:result.timings,typography,
     masterLufs:typeof object(qa.audio,'Master QA').integratedLufs==='number'?Number(object(qa.audio,'Master QA').integratedLufs):null,
     approval:request.approval??null,previous,humanReview};
 }

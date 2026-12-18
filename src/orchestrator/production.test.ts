@@ -103,7 +103,8 @@ test('SPP separates canonical text, metadata and estimated timing', () => {
 });
 
 test('required capabilities gate production; unknown optional capabilities are exposed', () => {
-  assert.equal(asPackage({...spp, capabilityRequirements: [{id: 'burn-in-captions', priority: 'REQUIRED'}]}).status, 'BLOCKED');
+  assert.equal(asPackage({...spp, capabilityRequirements: [{id: 'burn-in-captions', priority: 'REQUIRED'}]}).status, 'CONDITIONAL_READY');
+  assert.equal(asPackage({...spp, capabilityRequirements: [{id: 'unsupported-typography-capability', priority: 'REQUIRED'}]}).status, 'BLOCKED');
   assert.equal(asPackage({...spp, capabilityRequirements: [{id: 'bilingual-captions', priority: 'REQUIRED'}]}).status, 'CONDITIONAL_READY');
   const optional = asPackage({...spp, capabilityRequirements: [{id: 'future-provider', priority: 'OPTIONAL'}]});
   assert.equal(optional.status, 'READY');
