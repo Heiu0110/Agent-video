@@ -1,7 +1,9 @@
-import {object, requireValid, sha256} from '../skills/s01/input.ts';
+import {list, object, requireValid, sha256,string} from '../skills/s01/input.ts';
 import {canonical} from './runtime.ts';
 import type {Json} from './runtime.ts';
 import type {Brief, TaskId} from './production-plan.ts';
+import {productionTasks} from './production-plan.ts';
+import {classifyCanonical} from '../skills/s01/classification.ts';
 
 export const directorVersion = 'DIRECTOR-1.0';
 
@@ -13,7 +15,38 @@ export function selectPolicy(brief: Brief, explicit?: string) {
   return selected;
 }
 
-export function creativePackage(runId: string, brief: Brief, templates: Record<string, Json>) {
+export function scopedTemplates(brief:Brief,scopeValue:Json,submitted:Record<string,Json>){
+  const scope=object(scopeValue,'Director scope');
+  requireValid(scope.version==='DIRECTOR-SCOPE-1.0'&&
+    Object.keys(scope).every(k=>['version','voice','spoken','recipes','earlyVoice'].includes(k)),'Unsupported Director scope');
+  const voice=scope.voice;
+  requireValid(voice==='REQUIRED'||voice==='SILENT'||voice==='UNSPECIFIED','Director scope must declare voice intent');
+  const spoken=list(scope.spoken,'Approved spoken spans').map(entry=>{
+    const span=object(entry,'Spoken span');
+    return {source:string(span.source,'Exact source block'),text:string(span.text,'Exact spoken excerpt')};
+  });
+  const recipes=object(scope.recipes,'Bounded production recipes');
+  requireValid(!Object.hasOwn(recipes,'s01')&&Object.keys(recipes).every(id=>Object.hasOwn(productionTasks,id)),'Unknown or reserved scope recipe');
+  for(const [id,value] of Object.entries(recipes)){
+    const recipe=object(value,'Scoped recipe');
+    requireValid(Object.keys(productionTasks[id as TaskId].deps).every(key=>!Object.hasOwn(recipe,key)),
+      'Scope recipe cannot prebind verified upstream: '+id);
+  }
+  const templates:Record<string,Json>={...recipes,s01:{analysis:classifyCanonical(brief.script,voice,spoken)}};
+  for(const [key,value] of Object.entries(submitted)){
+    requireValid(Object.hasOwn(recipes,key),'Task is outside approved recipe scope: '+key);
+    const recipe=object(recipes[key],'Scoped recipe'), request=object(value,'Late execution recipe');
+    const dependencyKeys=Object.keys(productionTasks[key as TaskId].deps);
+    const {creative,bindings}=Object.fromEntries(['creative','bindings'].map(name=>[name,Object.fromEntries(
+      Object.entries(request).filter(([field])=>(name==='bindings')===dependencyKeys.includes(field)))]));
+    requireValid(dependencyKeys.every(field=>!Object.hasOwn(recipe,field))&&canonical(recipe)===canonical(creative),
+      'Late request changes approved recipe content: '+key);
+    templates[key]={...recipe,...bindings};
+  }
+  return templates;
+}
+
+export function creativePackage(runId: string, brief: Brief, templates: Record<string, Json>, preferences: Json = {},scope?:Json) {
   for (const [id, value] of Object.entries(templates)) {
     const task = object(value, 'Director task ' + id);
     requireValid(task.approval == null && task.humanReview == null &&
@@ -21,8 +54,10 @@ export function creativePackage(runId: string, brief: Brief, templates: Record<s
       (id !== 's01' || object(task.analysis ?? {}, 'Semantic analysis').approval == null),
     'Director task must not supply a native approval: ' + id);
   }
-  const content = {policy: directorVersion, runId, canonicalScript: brief.script, metadata: brief.metadata,
-    tasks: templates, authority: 'DELEGATE_EXACT_TASKS'};
+  const content = {policy: scope===undefined?directorVersion:'DIRECTOR-1.1', runId, canonicalScript: brief.script, metadata: brief.metadata,
+    ...(scope===undefined?{tasks:templates}:{scope,semanticPolicy:'s01-source-classification-1'}),
+    preferences, derivedLifecycle: ['s05-freeze from exact DRAFT plus measured alignment', 's06-final from exact PROVISIONAL plan and FROZEN timeline'],
+    authority: scope===undefined?'DELEGATE_EXACT_TASKS':'DELEGATE_BOUNDED_RECIPES'};
   return {content, fingerprint: sha256(canonical(content))};
 }
 

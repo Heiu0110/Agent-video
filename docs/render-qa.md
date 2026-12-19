@@ -22,7 +22,9 @@ Runtime xác minh tất cả file ở lần resume theo SHA-256. Render cache d�
 
 ## QA và cổng duyệt
 
-Receipt `s07-qa-v01.3` ghim MP4, manifest và môi trường. Output H.264 yuv420p phải báo limited range. QA giữ kiểm metadata, cadence, full decode, luma 48×86, black/repeat và lấy mẫu quanh các cut. So RGB24 96×170 trên mọi frame, giải mã theo dải màu đã khai báo. Dung sai trung bình 4/255 và sai số trung bình của frame xấu nhất 8/255 cho phép sai số do chuyển dải màu và encode lại. Pilot hợp lệ đo khoảng 1,81/255 và 1,86/255.
+Receipt `s07-qa-v01.4` ghim MP4, manifest và môi trường. Output H.264 yuv420p phải báo limited range. QA giữ kiểm metadata, cadence, full decode, luma 48×86, black/repeat và lấy mẫu quanh các cut. So RGB24 96×170 trên mọi frame, giải mã theo dải màu đã khai báo. Dung sai trung bình 4/255 và sai số trung bình của frame xấu nhất 8/255 cho phép sai số do chuyển dải màu và encode lại. Pilot hợp lệ đo khoảng 1,81/255 và 1,86/255.
+
+R10.8g phân loại frame có mẫu luma lặp bằng frame mapping S05 và trạng thái layer/camera đã evaluate từ MotionSpec. Hai trạng thái dự kiến giống nhau được ghi EXPECTED_STATIC_CONTENT hoặc INTENTIONAL_HOLD khi clip HOLD cũng giữ nguyên trạng thái. Thay đổi opacity, reveal, tint, transition và shot vẫn được kiểm tra. MOTION_FREEZE tiếp tục chặn khi nguồn dự kiến thay đổi và mẫu nguồn cũng thay đổi. Mọi frame vẫn phải đạt các ngưỡng luma, RGB và black-frame hiện có. Việc đổi policy yêu cầu receipt và review fingerprint mới.
 
 Kiểm AAC bằng PCM16 sau edit của decoder, bù phần đệm đuôi, đo lag, tương quan toàn clip và quanh event, loudness, true peak và clipping. So RMS của PCM đã căn lag với master, và so integrated loudness với số đo master đã ghim khi cả hai số đo hữu hạn. Dung sai tương ứng là 1 dB và 1 LU. Silence và near-silence dùng giới hạn PCM để xử lý mức lượng tử gần 0. Sidecar SRT được dựng từ cue S06 đã duyệt và đối chiếu checksum. R10.5 hỗ trợ burn-in tùy chọn với direction, font pin và cue S06 đã duyệt. Xem [hợp đồng Typography](typography.md).
 

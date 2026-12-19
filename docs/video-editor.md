@@ -31,3 +31,5 @@ Analyzer dò đoạn pose giữ nguyên trong các track, rồi đối chiếu v
 Đo PTS, số frame giải mã, frame trùng liên tiếp và biên action trước khi chọn transition. Đối chiếu tâm và tỷ lệ chủ thể, hướng và vận tốc, camera, bố cục, ánh sáng, màu và trạng thái kể chuyện trên nhiều frame quanh cut. Một hard cut có chủ đích có thể giữ nguyên khi đổi góc nhìn. Match Cut và Cut on Action chọn biên hình hoặc action trong cùng cơ chế hard cut. Cross Dissolve cần hai nguồn có đúng handle, overlap rõ và bảo toàn timing đã chốt. Fade chỉ phù hợp khi có ý ngắt hoặc chuyển chương.
 
 `transitionMeasurements` ghim báo cáo đúng SHA-256 của clip nguồn. `edit.transitionDecisions` ghi boundary, clip trước/sau, issue, candidate, lựa chọn, duration, evidence, lý do và rủi ro. `topTint: {color,opacity,falloff,frames}` làm dịu vùng trên của một clip bằng gradient giảm dần về 0. Hiệu chỉnh ánh sáng giữ nguyên frame mapping và không trộn hình hai shot. So sánh cửa sổ ngắn trước khi render toàn clip.
+
+R10.7 bổ sung [Editorial Intelligence](editorial-audio-intelligence.md) cho profile, thời gian đọc và transition.

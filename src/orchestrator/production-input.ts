@@ -19,9 +19,18 @@ const capabilities = [
   ['burn-in-captions', 'PARTIAL', 'Authorized typography, pinned Unicode fonts and S06 cues', 'Remotion burn-in with optional SRT', 'Visual probe scope; production and human review pending', ['S05','S06','S07'], 'docs/typography.md', 'R10.5'],
   ['educational-graphics', 'PARTIAL', 'SPP educational purpose, approved display text and timing', 'Layout with educational cards, captions and frame-driven emphasis', 'Full production benchmark and physical phone readability pending', ['S01','S02','S03','S04','S05','S06','S07'], 'docs/educational-graphics.md', 'R10.5'],
   ['voice-driven-motion', 'PARTIAL', 'Pinned measured S06 segment ranges and approved visual direction', 'Frame-driven graphic motion with segment, cut, pause and reveal bindings', 'Word-level timing, human playback and full Director production verification pending', ['S02','S03','S04','S05','S06','S07'], 'docs/visual-motion.md', 'R10.6'],
+  ['intelligent-editing', 'PARTIAL', 'Measured speech windows, approved scene purpose and source handles', 'Pacing recommendations and validated bounded transitions', 'J/L cuts and production E2E pending', ['S05','S06','S07'], 'docs/editorial-audio-intelligence.md', 'R10.7'],
+  ['cross-engine-audio-balancing', 'PARTIAL', 'Licensed pinned speech, approved mix profile and sound cues', 'Measured loudness gain, true peak, ducking and masking diagnostics', 'Perceptual listening and pronunciation pending', ['S06','S07'], 'docs/editorial-audio-intelligence.md', 'R10.7'],
   ['director-approval', 'PARTIAL', 'Explicitly delegated creative package and pinned native inputs',
     'Scoped native decisions and approval reuse', 'End-to-end Director run remains unverified; final playback is always human',
     ['S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07'], 'src/orchestrator/production.test.ts', 'R10.3'],
+  ['director-script-preflight', 'PARTIAL', 'Canonical script or SPP-1.0 with optional preferences',
+    'Proposed scene, voice and editorial routing plus approval and input ledger',
+    'Native production templates and genuine approval remain prerequisites; final playback is separate',
+    ['S01','S02','S03','S04','S05','S06','S07'], 'docs/director-r108.md', 'R10.8'],
+  ['director-scoped-requests', 'PARTIAL', 'Approved scope recipes, immutable script and verified dependency pins',
+    'Late-bound native request validation and source-grounded S01 voice handoff', 'V1 approval requires migration; live production E2E pending',
+    ['S01','S02','S06','S07'], 'docs/director-r108a.md', 'R10.8a'],
 ] as const;
 
 export const capabilityProfile = {version: 'ACP-1.0', capabilities: capabilities.map(

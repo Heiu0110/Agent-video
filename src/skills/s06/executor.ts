@@ -16,6 +16,7 @@ import {requiredCoverage,verifyCoverageSignals} from './coverage.ts';
 import type {CueSignal} from './coverage.ts';
 import type {Role} from './planner.ts';
 import {approvedSoundDesign} from './sound-design.ts';
+import {balanceVoice,checkVoiceWindows,maskingLevel} from './mix-intelligence.ts';
 
 type Input=ReturnType<typeof loadAudioRequest>;
 type Result=Omit<ReturnType<typeof buildMix>,'isolatedSignals'>&{isolatedSignals?:CueSignal[]};
@@ -59,13 +60,17 @@ function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof co
     });
     const voices=compiled.filter(c=>c.role==='VOICE');
     const voiceWindows=voices.map(c=>({start:c.offsetSample,end:c.offsetSample+c.count}));
+    const mixing=plan.mixing;
+    const balances=new Map(mixing?voices.map((c,index)=>[c.id,balanceVoice(
+      bank.get(c.assetId)!.samples.slice(c.sourceStart*2,c.end*2),mixing,temp,index,c.gainDb)] as const):[]);
+    if(mixing)checkVoiceWindows(voiceWindows);
     const stems=new Map(roles.map(r=>[r,new Float32Array(plan.totalSamples*2)]));
     const toleranceSamples=Math.ceil(rate*input.fpsDenominator/input.fpsNumerator);
     const isolatedSignals:CueSignal[]=[];
     const timings=compiled.map(c=>{
       const samples=bank.get(c.assetId)!.samples;
-      const signal=place(stems.get(c.role)!,{samples,from:c.sourceStart,to:c.end,offset:c.offsetSample,gainDb:c.gainDb,
-        fadeIn:c.fadeIn,fadeOut:c.fadeOut,pan:c.pan,duck:c.role==='MUSIC'},voiceWindows);
+      const signal=place(stems.get(c.role)!,{samples,from:c.sourceStart,to:c.end,offset:c.offsetSample,gainDb:balances.get(c.id)?.gainDb??c.gainDb,
+        fadeIn:c.fadeIn,fadeOut:c.fadeOut,pan:c.pan,duck:c.role==='MUSIC',...(mixing?{envelope:mixing}:{})},voiceWindows);
       isolatedSignals.push({cueId:c.id,...signal});
       const onset=c.event?signal.firstActiveSample:null;
       if(c.event&&(onset===null||onset-c.offsetSample>toleranceSamples)){
@@ -98,6 +103,11 @@ function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof co
     for(const [role,stem] of stems) if(compiled.some(c=>c.role===role)) save(role.toLowerCase()+'.wav',encodeWav(stem));
     const masterPath=save('master-mix.wav',encodeWav(master));
     const measured=inspectMaster(masterPath,plan.totalSamples);
+    if(mixing)requireValid(measured.truePeakDbTP!==null&&measured.truePeakDbTP<=mixing.ceilingDbTP||masterPeak.peakDbFS===null,
+      'Master exceeds configured true-peak ceiling or could not be measured');
+    const mixEvidence=mixing?{policy:mixing,segments:[...balances].map(([cueId,data])=>({cueId,...data})),
+      masking:maskingLevel(stems.get('VOICE')!,master.map((v,i)=>v-stems.get('VOICE')![i]),voiceWindows),
+      speakerConsistency:'NOT_RUN'}:undefined;
     const sustained=compiled.filter(c=>c.role==='MUSIC'||c.role==='AMBIENCE').map(c=>({
       start:c.offsetSample+c.fadeIn,end:c.offsetSample+c.count-c.fadeOut,
     }));
@@ -134,7 +144,8 @@ function buildMix(input:Input,root:string,runId:string,plan:ReturnType<typeof co
         normalizedSampleFrames:decoded.samples.length/2,format:decoded.format,codec:decoded.codec,
         generation:asset.provider==='PROCEDURAL'?'SYNTHESIZED':'IMPORTED_NORMALIZED'};
     });
-    return {media,assetEvidence,timings,captions,srt,voiceTiming,feedback,meters,masterQa,mux,toleranceSamples,isolatedSignals};
+    return {media,assetEvidence,timings,captions,srt,voiceTiming,feedback,meters,masterQa,mux,toleranceSamples,isolatedSignals,
+      ...(mixEvidence?{mixEvidence}:{})};
   }finally{
     requireValid(realpathSync(temp)===resolve(temp)&&temp.startsWith(join(parent,'qa-')),'Invalid S06 temporary media location');
     rmSync(temp,{recursive:true,force:true});
@@ -172,6 +183,7 @@ function makeBundle(input:Input,runId:string,at:string,id:string,plan:ReturnType
   const receipt={policy:qaPolicy,timelineRef:input.timelineRef,sourceVideoSha256:input.preview.sha256,
     audioPlanSha256:sha256(canonical(plan)),masterSha256:master.sha256,previewSha256:preview.sha256,
     audio:result.masterQa,mux:result.mux,perceptualAvSync:'NOT_RUN',
+    ...(result.mixEvidence?{mixEvidence:result.mixEvidence}:{}),
     ...(freezeEvidence===null?{}:{finalAlignment:{freezeEvidence,renderPropsSha256:input.renderPropsSha256,
       assetManifestRef:object(input.timeline.reviewContent,'Frozen review').assetRef,
       mappingSha256:sha256(canonical(input.map)),frames:input.map.totalFrames,fpsNumerator:input.fpsNumerator,

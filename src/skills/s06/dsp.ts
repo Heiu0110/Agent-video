@@ -40,7 +40,17 @@ export function decodeWav(bytes:Buffer){
   }
   throw new Error('WAV has no sample data');
 }
-export type MixCue={samples:Float32Array;from:number;to:number;offset:number;gainDb:number;fadeIn:number;fadeOut:number;pan:number;duck:boolean};
+export type DuckEnvelope={duckDb:number;attackSamples:number;releaseSamples:number};
+export function duckAt(at:number,voice:readonly {start:number;end:number}[],config:DuckEnvelope){
+  let amount=0;
+  for(const v of voice){
+    const distance=at<v.start?(v.start-at)/config.attackSamples:at>=v.end?(at-v.end+1)/config.releaseSamples:0;
+    const x=1-Math.min(distance,1);
+    amount=Math.max(amount,x*x*(3-2*x));
+  }
+  return dbGain(-config.duckDb*amount);
+}
+export type MixCue={samples:Float32Array;from:number;to:number;offset:number;gainDb:number;fadeIn:number;fadeOut:number;pan:number;duck:boolean;envelope?:DuckEnvelope};
 export function place(stem:Float32Array,cue:MixCue,voice:readonly {start:number;end:number}[]){
   const {samples,from,to,offset,fadeIn,fadeOut,pan}=cue, length=to-from;
   requireValid([from,to,offset,fadeIn,fadeOut].every(Number.isSafeInteger)&&from>=0&&length>0&&to*2<=samples.length&&
@@ -51,10 +61,10 @@ export function place(stem:Float32Array,cue:MixCue,voice:readonly {start:number;
   for(let i=0;i<length;i++){
     const at=offset+i;
     const f=Math.min(1,fadeIn?i/fadeIn:1,fadeOut?(length-1-i)/fadeOut:1);
-    const duck=cue.duck?voice.reduce((a,v)=>{
+    const duck=cue.duck?(cue.envelope?duckAt(at,voice,cue.envelope):voice.reduce((a,v)=>{
       const distance=Math.max(v.start-at,at-v.end+1,0);
       return Math.min(a,dbGain(-7*(1-Math.min(distance/(.06*rate),1))));
-    },1):1;
+    },1)):1;
     const left=samples[2*(from+i)]*gain*f*l*duck;
     const right=samples[2*(from+i)+1]*gain*f*r*duck;
     stem[2*at]+=left;

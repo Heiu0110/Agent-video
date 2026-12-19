@@ -12,10 +12,12 @@ export function EditorialPreview({motion,timeline,typography}:Props){
   const frame=useCurrentFrame();
   const active=evaluateEdit(timeline,frame);
   return <AbsoluteFill style={{backgroundColor:'#000'}}>
-    {active.map((s,index)=><AbsoluteFill key={s.clipId} style={{opacity:s.opacity}}>
+    {active.map((s,index)=><AbsoluteFill key={s.clipId} style={{opacity:s.opacity,
+      ...(s.effect?.translatePercent===undefined?{}:{transform:`translateX(${s.effect.translatePercent}%)`})}}>
       <MotionFrame motion={motion} shot={motion.shots.find(shot=>shot.key===s.shotKey)!} frame={s.frame} namespace={`edit-${index}-`}/>
       {s.tint&&s.tint.opacity>0&&<AbsoluteFill style={{opacity:s.tint.opacity,
         background:`linear-gradient(to bottom, ${s.tint.color} 0%, ${s.tint.color} ${s.tint.falloff*50}%, transparent ${s.tint.falloff*100}%)`}}/>}
+      {s.effect?.color&&<AbsoluteFill style={{backgroundColor:s.effect.color,opacity:s.effect.colorOpacity}}/>}
     </AbsoluteFill>)}
     {typography&&<Typography overlay={typography}/>}
   </AbsoluteFill>;

@@ -98,3 +98,7 @@ Dừng run tại lỗi nghiêm trọng về toàn vẹn, quyền hoặc xung đ�
 - Chạy tuần tự với checkpoint tệp cục bộ và một tiến trình ghi để giảm tranh chấp. Cần duyệt vị trí lưu, thời hạn giữ và quy trình chuyển checkpoint giữa máy.
 - Ba attempt, chờ 2 và 8 giây, tối đa hai lượt phản hồi dựng và audio cho một vòng duyệt. Cần xác nhận timeout theo Skill, trường hợp được retry và người duyệt khi vượt giới hạn.
 - Mặc định đề xuất người dùng duyệt lần freeze của timeline baseline. Cần chốt điều kiện phân quyền, các cổng cần duyệt thủ công và tiêu chí QA trong [Data Contracts](data-contracts.md).
+
+## Director preflight R10.8
+
+Xem [Director E2E và cổng production](director-r108.md) để lập đề xuất từ script, kiểm creative approval, xác minh lifecycle S05–S06 và phục hồi theo task.

@@ -7,6 +7,7 @@ import {requireMappedShot} from './input.ts';
 import type {Doc,loadAudioRequest} from './input.ts';
 import type {AudioAsset,Recipe} from './providers.ts';
 import {resolveVoiceClaim} from './coverage.ts';
+import {mixingPolicy} from './mix-intelligence.ts';
 
 type Input=ReturnType<typeof loadAudioRequest>;
 export const roles=['VOICE','MUSIC','AMBIENCE','SFX'] as const;
@@ -91,7 +92,9 @@ export function compileAudio(input:Input){
   });
   if(input.audioIntent==='VOICE_REQUIRED') requireValid(cues.some(c=>c.role==='VOICE'),'Voice timeline has no imported voice');
   requireValid(assets.size===new Set(cues.map(c=>c.assetId)).size,'Unused audio source asset');
-  return {assets:[...assets].map(([id,asset])=>({id,...asset})),cues,totalSamples,sampleRate:rate,channels:2};
+  const mixing=mixingPolicy(input.plan.mixing);
+  return {assets:[...assets].map(([id,asset])=>({id,...asset})),cues,totalSamples,sampleRate:rate,channels:2,
+    ...(mixing?{mixing}:{})};
 }
 
 export function alignmentFeedback(timeline:Doc,ref:{id:string;revision:number;exportSha256:string},round:number,

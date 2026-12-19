@@ -48,3 +48,5 @@ Bundle `FINAL_CANDIDATE` có `handoff.ready: false`. Review content ghim phạm 
 ## Bàn giao burn-in R10.5
 
 S06 giữ exact caption, segment revision và frame range trong AudioCaptionBundle FINAL. S07 dùng các cue này và [Typography Direction](typography.md) để vẽ trên picture đã chốt. Chữ giáo dục và bản dịch xuất hiện theo direction đã duyệt. SRT và segment alignment giữ contract hiện tại.
+
+R10.7 bổ sung [Audio Intelligence](editorial-audio-intelligence.md) cho mix profile tùy chọn, cân LUFS và ducking.

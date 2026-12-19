@@ -11,16 +11,22 @@ import {dependencies, handoff, productionTasks, requestFor, taskIds} from './pro
 import type {TaskId} from './production-plan.ts';
 import {canonical} from './runtime.ts';
 import type {Json} from './runtime.ts';
-import {creativeAuthorization, creativePackage, delegatedDecision, directorVersion, selectPolicy} from './director-policy.ts';
+import {creativeAuthorization, creativePackage, delegatedDecision, scopedTemplates,selectPolicy} from './director-policy.ts';
+import {bindFreezeAlignment,failureDisposition,scriptProposal,taskFingerprint} from './production-routing.ts';
 import {educationalDirection} from '../typography/planning.ts';
+import {resolveBindings} from './runtime-bindings.ts';
+import type {BindingProof} from './runtime-bindings.ts';
+import {materializePreview} from './technical-preview.ts';
+import {measureEarlyVoice} from './early-voice.ts';
 
-type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string};
+type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
 type Journal = Partial<Record<TaskId, Entry>>;
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 const front = (name: string) => readFileSync(name, 'utf8');
 const fromOutput = (path: string) => relative(resolve('output'), resolve(path)).replaceAll('\\', '/');
 const reviewFingerprint = (doc: Record<string, Json>) =>
   doc.reviewFingerprint ?? object(doc.validation, 'Task validation').reviewFingerprint;
+const listVoice=(value:Json|undefined)=>Array.isArray(value)&&value.length>0;
 
 function verifyPin(id: TaskId, pin: Record<string, Json>) {
   const t = productionTasks[id];
@@ -71,9 +77,12 @@ function checkRequestFiles(value: Json): void {
 }
 
 function main() {
+  const started=performance.now();
   const args = process.argv.slice(2);
   const policyArg = args.find(a => a.startsWith('--policy='));
-  const [command, runId, source, requests, authorizationFile, ...extra] = args.filter(a => a !== policyArg);
+  const preferenceArg=args.find(a=>a.startsWith('--preferences='));
+  const scopeArg=args.find(a=>a.startsWith('--scope='));
+  const [command, runId, source, requests, authorizationFile, ...extra] = args.filter(a => a !== policyArg && a !== preferenceArg && a!==scopeArg);
   if (command === 'profile' && !runId) {
     console.log(encode(capabilityProfile).trimEnd());
     return;
@@ -82,15 +91,21 @@ function main() {
     source && !extra.length, 'Usage: production:run -- (plan|run) <run-id> <script.txt|.md|.json> [requests.json], or profile');
   const brief = adaptScript(basename(source), readFileSync(source));
   const submitted = requests ? object(JSON.parse(front(requests)), 'Engineering requests') : {};
-  const education=educationalDirection(brief.script,brief.metadata.captionsAndOnScreenText,submitted);
+  const scope=scopeArg?JSON.parse(front(scopeArg.slice('--scope='.length))) as Json:undefined;
+  const education=scope===undefined?educationalDirection(brief.script,brief.metadata.captionsAndOnScreenText,submitted):
+    {templates:scopedTemplates(brief,scope,submitted),mapped:0,suggestions:[]};
   const templates=education.templates;
   requireValid(Object.keys(templates).every(key => taskIds.some(id => id === key)), 'Unknown production task request');
   const graph = taskIds.map(id => ({id, skill: productionTasks[id].skill, dependencies: dependencies(id), gate: productionTasks[id].gate}));
   const policy = selectPolicy(brief, policyArg?.slice('--policy='.length));
   requireValid(!authorizationFile || policy === 'DIRECTOR', 'Creative authorization requires DIRECTOR');
-  const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates) : null;
+  requireValid(scope===undefined||policy==='DIRECTOR','Scoped delegation requires DIRECTOR');
+  const preferences=preferenceArg ? JSON.parse(front(preferenceArg.slice('--preferences='.length))) as Json : {};
+  const proposal=scriptProposal(brief,templates,preferences);
+  const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates, preferences,scope) : null;
   const plan = {policy, reference: brief.reference, metadata: brief.metadata,
     requirements: brief.assessments, preflight: brief.status, tasks: graph,
+    proposal,
     educationalGraphics:{mapped:education.mapped,suggestions:education.suggestions},
     ...(creative ? {creativeReviewPackage: creative} : {})};
   if (command === 'plan') {
@@ -128,7 +143,10 @@ function main() {
     const completed: {id: TaskId; pin: Record<string, Json>; reused: boolean}[] = [];
     const decisions: ReturnType<typeof delegatedDecision>[] = [];
     const qaResults: {id: TaskId; validation: Json}[] = [];
-    const engineeringIssues: {task: TaskId; issue: string; gate: string; report?: Json}[] = [];
+    const engineeringIssues: {task: TaskId; issue: string; gate: string; report?: Json; disposition?:ReturnType<typeof failureDisposition>}[] = [];
+    const nativeRuns:{task:TaskId;runId:string;seconds:number;attempts:number|null;runtimeCacheHit:boolean}[]=[];
+    const runtimeBindings:Partial<Record<TaskId,BindingProof[]>>={};
+    let earlyVoice:ReturnType<typeof measureEarlyVoice>|undefined;
     let status: string = brief.status;
     let authority: ReturnType<typeof creativeAuthorization> = null;
     let creativeIssue: string | null = null;
@@ -146,12 +164,61 @@ function main() {
         const id = task.id, t = productionTasks[id];
         try {
           requireValid(task.dependencies.every(dep => pins[dep] !== undefined), 'Dependency is not ready');
-          if (templates[id] === undefined && id !== 's01') {
+          const savedRequest=(task:TaskId)=>{
+            const file=journal[task]?.requestFile;
+            requireValid(file,'Missing verified Director request for '+task);
+            const bytes=readInput(resolve('output'),file);
+            requireValid(journal[task]?.requestSha256===sha256(bytes),'Stored Director request integrity mismatch');
+            return object(JSON.parse(bytes.toString('utf8')),'Verified Director request');
+          };
+          let template=templates[id];
+          if(template===undefined&&authority&&id==='s05-freeze'){
+            const {previous:_p,approval:_a,edit,...draft}=savedRequest('s05-draft');
+            template={...draft,edit:{...object(edit,'Draft edit'),state:'FROZEN'}};
+          }
+          if(template===undefined&&authority&&id==='s06-final'){
+            template={plan:savedRequest('s06-provisional').plan};
+          }
+          if (template === undefined && id !== 's01') {
             status = 'WAITING_INPUT';
             engineeringIssues.push({task: id, issue: 'Author the executor request for this task', gate: t.gate});
             break;
           }
-          const request = requestFor(id, templates[id] ?? {}, brief, pins);
+          if(scope!==undefined&&authority&&id==='s02'&&object(scope,'Approved scope').earlyVoice!==undefined){
+            const pin=object(pins.s01,'Verified S01 pin');
+            earlyVoice=measureEarlyVoice(brief,scope,verifyPin('s01',pin),pin);
+            save('early-voice.json',earlyVoice);
+          }
+          if(scope!==undefined&&authority){
+            const resolved=resolveBindings(id,template??{},producer=>{
+              if(producer==='early-voice'){
+                requireValid(earlyVoice,'Measured early voice is required before materializing this recipe');
+                return earlyVoice;
+              }
+              const pin=object(pins[producer],'Verified binding source');
+              return {pin,document:verifyPin(producer,pin)};
+            },(file,digest)=>requireValid(sha256(readInput(resolve('output'),file))===digest,'Bound file checksum mismatch'));
+            template=resolved.request;
+            runtimeBindings[id]=resolved.trace;
+          }
+          const request = requestFor(id, template ?? {}, brief, pins);
+          if(scope!==undefined&&authority&&id==='s01'&&journal.s01){
+            const prior=journal.s01.pin;
+            const document=verifyPin('s01',prior);
+            const priorSource=Array.isArray(document.sources)&&document.sources.length===1?
+              object(document.sources[0],'Previous canonical source'):null;
+            requireValid(priorSource?.key==='canonical'&&priorSource.sha256===sha256(brief.script)&&
+              priorSource.originalText===brief.script,'Scoped semantic recovery requires the same canonical script');
+            const currentAnalysis=object(request.analysis,'Proposed semantic classification');
+            const priorAnalysis=object(document.reviewInput,'Prior semantic classification');
+            const {approval:_old,...priorEvidence}=priorAnalysis;
+            if(canonical(priorEvidence)!==canonical(currentAnalysis))
+              request.previous={file:prior.file,sha256:prior.exportSha256};
+            else{
+              const saved=savedRequest('s01');
+              if(saved.previous!==undefined)request.previous=saved.previous;
+            }
+          }
           if (authority) {
             const bind = (field: string, file: string | undefined) => {
               requireValid(file, 'Missing verified Director input: ' + field);
@@ -163,18 +230,32 @@ function main() {
             const fromTask = (task: TaskId, file: string) =>
               posix.join(posix.dirname(String(object(pins[task], 'Verified task pin').file)), file);
             if (id === 's05-draft' || id === 's05-freeze') {
+              const source=savedRequest('s04');
               bind('approvedMotionRequest', journal.s04?.requestFile);
               bind('renderProps', fromTask('s04', 'render-props.json'));
               bind('motionQa', fromTask('s04', 'technical-qa-receipt.json'));
-              const source = object(JSON.parse(front(resolve('output', journal.s04!.requestFile!))), 'Motion request');
               bind('motionPreview', String(object(source.preview, 'Motion preview').file));
+              if(id==='s05-freeze'){
+                const draftPin=object(pins['s05-draft'],'Verified DRAFT pin');
+                const draftDoc=verifyPin('s05-draft',draftPin);
+                const edit=object(request.edit,'Freeze edit');
+                const reviewed=object(object(draftDoc.reviewContent,'DRAFT review').edit,'Reviewed edit');
+                if(reviewed.audioIntent==='VOICE_REQUIRED'||listVoice(reviewed.voice)){
+                  const file=fromTask('s06-provisional','alignment-feedback.json');
+                  bind('alignmentEvidence',file);
+                  const evidence=object(request.alignmentEvidence,'Pinned alignment');
+                  const resolved=bindFreezeAlignment(JSON.parse(front(resolve('output',file))),String(evidence.sha256),draftPin);
+                  requireValid(edit.alignment===undefined||canonical(edit.alignment)===canonical(resolved),'Conflicting freeze alignment');
+                  request.edit={...edit,alignment:resolved};
+                }
+              }
             }
             if (id === 's06-provisional' || id === 's06-final') {
               const editor = id === 's06-final' ? 's05-freeze' : 's05-draft';
+              const source=savedRequest(editor);
               bind('approvedEditRequest', journal[editor]?.requestFile);
               bind('renderProps', fromTask(editor, 'render-props.json'));
               bind('editQa', fromTask(editor, 'technical-qa-receipt.json'));
-              const source = object(JSON.parse(front(resolve('output', journal[editor]!.requestFile!))), 'Editorial request');
               bind('editPreview', String(object(source.preview, 'Editorial preview').file));
               if (id === 's06-final') {
                 requireValid(request.previous === undefined && request.reuseFromTimeline === undefined,
@@ -185,6 +266,7 @@ function main() {
               }
             }
             if (id === 's07') {
+              savedRequest('s06-final');
               bind('approvedAudioRequest', journal['s06-final']?.requestFile);
               bind('audioQa', fromTask('s06-final', 'technical-qa-receipt.json'));
               if(request.typography!==undefined){
@@ -204,8 +286,7 @@ function main() {
             }
           }
           checkRequestFiles(request);
-          const fingerprint = sha256(canonical({request, deps: task.dependencies.map(dep => pins[dep]!), version: 1,
-            ...(authority ? {director: {policy: directorVersion, script: brief.script, direction: brief.metadata}} : {})}));
+          const fingerprint = taskFingerprint(id,request,pins,policy);
           let entry = journal[id];
           let doc: Record<string, Json>;
           const reused = entry?.fingerprint === fingerprint;
@@ -217,7 +298,8 @@ function main() {
           } else {
             const cli = fileURLToPath(new URL('../skills/' + t.skill.toLowerCase() + '/cli.ts', import.meta.url));
             const snapshot = (body: Json, suffix: string) => {
-              const file = resolve('output', 'r101-' + runId + '-' + id + '-' + fingerprint + suffix + '.json');
+              const identity=scope===undefined?fingerprint:sha256(canonical({fingerprint,body}));
+              const file = resolve('output', 'r101-' + runId + '-' + id + '-' + identity + suffix + '.json');
               if (!existsSync(file)) writeFileSync(file, encode(body), {flag: 'wx'});
               requireValid(realpathSync(file) === file && canonical(JSON.parse(front(file))) === canonical(body), 'Request snapshot differs');
               return file;
@@ -246,17 +328,24 @@ function main() {
             const execute = (body: Json, suffix: string) => {
               checkRequestFiles(body);
               const requestPath = snapshot(body, suffix);
-              const executorRun = 'r101-' + runId + '-' + id + '-' + fingerprint.slice(0, 24) + suffix;
+              const identity=scope===undefined?fingerprint:sha256(canonical({fingerprint,body}));
+              const executorRun = 'r101-' + runId + '-' + id + '-' + identity.slice(0, 24) + suffix;
+              const nativeStart=performance.now();
               const run = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, requestPath, executorRun],
                 {encoding: 'utf8', windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024});
-              const report = run.stdout.trim() ? object(JSON.parse(run.stdout), 'Executor report') : {};
+              let report:Record<string,Json>={};
+              try{if(run.stdout?.trim())report=object(JSON.parse(run.stdout),'Executor report');}
+              catch{report={issue:'Native executor returned incomplete or invalid JSON'};}
               save(id + suffix + '-execution.json', {executorRun, exitCode: run.status, report, stderr: run.stderr, error: run.error?.message});
               const step = report.steps ? object((report.steps as Json[])[0], 'Runtime step') : object(report.step ?? {}, 'Runtime step');
+              nativeRuns.push({task:id,runId:executorRun,seconds:(performance.now()-nativeStart)/1000,
+                attempts:Array.isArray(step.attempts)?step.attempts.length:null,runtimeCacheHit:step.cacheHit===true});
               if (run.status !== 0 || step.state !== 'VERIFIED') {
                 const issue = object(step.issue ?? {}, 'Runtime issue');
-                status = issue.kind === 'REVIEW' ? 'WAITING_APPROVAL' : 'BLOCKED';
+                const disposition=failureDisposition(issue.kind,(run.error as NodeJS.ErrnoException|undefined)?.code==='ETIMEDOUT');
+                status = disposition.status;
                 engineeringIssues.push({task: id, gate: t.gate,
-                  issue: String(issue.message ?? report.issue ?? run.error?.message ?? (run.stderr || 'Executor did not verify')), report});
+                  issue: String(issue.message ?? report.issue ?? run.error?.message ?? (run.stderr || 'Executor did not verify')), report,disposition});
                 return null;
               }
               requireValid(report.mode === 'EXECUTION' && step.key === t.skill, 'Unexpected executor identity');
@@ -265,10 +354,19 @@ function main() {
               const exportDoc = object(JSON.parse(exportBytes.toString('utf8')), 'Task export');
               const pin = {id: ref.id, revision: ref.revision, file: fromOutput(file), checkpoint: fromOutput(String(report.checkpointPath)),
                 artifactSha256: ref.sha256, exportSha256: sha256(exportBytes), reviewFingerprint: reviewFingerprint(exportDoc)};
-              return {pin, doc: verifyPin(id, pin), requestFile: fromOutput(requestPath)};
+              return {pin, doc: verifyPin(id, pin), requestFile: fromOutput(requestPath),requestSha256:sha256(readFileSync(requestPath))};
             };
             let result = execute(native, native === request ? '' : '-director');
             if (!result) break;
+            if(scope!==undefined&&authority&&(id==='s04'||id==='s05-draft')&&native.preview===undefined){
+              requireValid(object(result.doc.validation,'Draft technical validation').technical==='PASS','Technical draft required before render');
+              const evidence=materializePreview(id,result.doc,result.pin);
+              save(id+'-technical-preview.json',evidence);
+              const previous=id==='s04'?{file:result.pin.file,sha256:result.pin.exportSha256}:result.pin;
+              native={...native,previous,preview:evidence.binding};
+              result=execute(native,'-preview');
+              if(!result)break;
+            }
             if (authority && (id === 's02' || id === 's03' || id === 's04' || id === 's05-draft' ||
               id === 's06-provisional' || id === 's06-final')) {
               const v = object(result.doc.validation, 'Native technical validation');
@@ -285,7 +383,7 @@ function main() {
               requireValid(result.pin.reviewFingerprint === decision.fingerprint, 'Native review content changed during approval');
             }
             doc = result.doc;
-            entry = {fingerprint, pin: result.pin, ...(authority ? {requestFile: result.requestFile} : {})};
+            entry = {fingerprint, pin: result.pin, ...(authority ? {requestFile: result.requestFile,requestSha256:result.requestSha256} : {})};
           }
           requireValid(entry, 'Missing verified task entry');
           if (!handoff(id, doc)) {
@@ -331,7 +429,11 @@ function main() {
         humanPlayback: status === 'REVIEW_CANDIDATE' ? 'PENDING' : 'NOT_RUN'} : {}),
       status, completedTasks: completed, missingCapabilities, scriptIssues, engineeringIssues,
       affectedTasks: [...affectedTasks], actualNarrationTiming, recommendedScriptAdjustments: [],
-      artifactReferences: pins, qaResults, limitations: ['Creative plans supplied by Master',
+      proposal,productionReady:false,artifactReferences: pins, qaResults,runtimeBindings,
+      earlyVoice:earlyVoice?{pin:earlyVoice.pin,reportFile:earlyVoice.reportFile,cacheHit:earlyVoice.cacheHit}:null,
+      execution:{elapsedSeconds:(performance.now()-started)/1000,coordinatorCacheHits:completed.filter(t=>t.reused).length,
+        nativeRuns,retryBudgetPerNativeFingerprint:3,tokenUsage:null},
+      limitations: ['Creative plans supplied by Master',
         'Review and format changes never authorize automatic creative retry']};
     save('plan.json', plan);
     save('feedback.json', feedback);

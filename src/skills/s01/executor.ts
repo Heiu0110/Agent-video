@@ -27,7 +27,10 @@ function analyzeEvidence(input: Pick<Input, 'sources' | 'analysis' | 'requireSem
     const quote = string(item.quote, 'Evidence quote');
     const block = byKey.get(segmentKey);
     requireValid(block && block.text.includes(quote), 'Evidence quote does not match segment: ' + segmentKey);
-    return {segmentKey, quote, sourceKey: block.sourceKey, sha256: block.sourceSha256};
+    const span=item.span===undefined?null:object(item.span,'Exact source span');
+    if(span)requireValid(typeof span.start==='number'&&Number.isInteger(span.start)&&span.start>=0&&
+      span.end===span.start+quote.length&&block.text.slice(span.start,Number(span.end))===quote,'Exact source span mismatch');
+    return {segmentKey, quote, sourceKey: block.sourceKey, sha256: block.sourceSha256,...(span?{span}:{})};
   };
   const pins = input.sources.map(({key, sha256: checksum}) => ({key, sha256: checksum}));
   const supplied = input.analysis === null ? null : object(input.analysis, 'Analysis');
@@ -45,7 +48,14 @@ function analyzeEvidence(input: Pick<Input, 'sources' | 'analysis' | 'requireSem
     const valueText = string(item.value, 'Annotation value');
     requireValid(item.basis !== 'SOURCE' || refs.some((ref) => ref.quote.includes(valueText)),
       'SOURCE annotation must quote its value verbatim');
-    return {kind, basis: item.basis, value: valueText, evidence: refs};
+    const classification=item.classification;
+    requireValid(classification===undefined||typeof classification==='string'&&
+      ['APPROVED_SPOKEN_EXCERPT','EXPLICIT_NARRATOR_LABEL','EXPLICIT_QUOTED_SPEAKER','NON_SPOKEN_DIRECTION','UNCLASSIFIED_AS_SPEECH'].includes(classification),
+      'Invalid annotation classification provenance');
+    const speaker=item.speaker===undefined?null:string(item.speaker,'Speaker label');
+    requireValid(!speaker||kind==='dialogue','Speaker label applies only to dialogue');
+    return {kind, basis: item.basis, value: valueText, evidence: refs,
+      ...(classification?{classification}:{}),...(speaker?{speaker}:{})};
   });
   const issues = list(supplied?.issues ?? [], 'issues').map((value) => {
     const item = object(value, 'Issue');
@@ -62,9 +72,23 @@ function analyzeEvidence(input: Pick<Input, 'sources' | 'analysis' | 'requireSem
       'NO_APPLICABLE_ANNOTATIONS requires an empty annotation list');
     return {kind: entry.kind, reason: string(entry.reason, 'Review conclusion reason').trim()};
   })();
+  const productionVoice=supplied?.productionVoice;
+  requireValid(productionVoice===undefined||productionVoice==='REQUIRED'||productionVoice==='SILENT'||productionVoice==='UNSPECIFIED',
+    'Unknown production voice requirement');
+  const spoken=annotations.filter(a=>a.basis==='SOURCE'&&(a.kind==='narration'||a.kind==='dialogue'));
+  const speechByBlock=new Map<string,Set<string>>();
+  for(const a of spoken)for(const ref of a.evidence){
+    if(!ref.quote.includes(a.value))continue;
+    const values=speechByBlock.get(ref.segmentKey)??new Set<string>();
+    values.add(a.value);
+    speechByBlock.set(ref.segmentKey,values);
+  }
+  const voiceReady=productionVoice==='REQUIRED'?speechByBlock.size>0&&[...speechByBlock.values()].every(v=>v.size===1):
+    productionVoice==='SILENT'?spoken.length===0:true;
   const reviewContent = {
     version: 1, sourceChecksums: pins, segmentMapping: blocks, annotations, issues: [...issues], conclusion,
-    policy: {version: 's01-review-v1', requireSemanticReview: input.requireSemanticReview, requireApprovalForHandoff: true},
+    policy: {version: 's01-review-v1', requireSemanticReview: input.requireSemanticReview, requireApprovalForHandoff: true,
+      ...(productionVoice===undefined?{}:{productionVoice})},
   };
   const fingerprint = sha256(canonical(reviewContent));
   const approval = preview || supplied?.approval === undefined ? null : (() => {
@@ -78,8 +102,8 @@ function analyzeEvidence(input: Pick<Input, 'sources' | 'analysis' | 'requireSem
     annotations.length > 0 || conclusion ? 'ANNOTATED' : 'NOT_REVIEWED';
   if (!supplied) issues.push({kind: 'MISSING_INFORMATION', message: 'Semantic analysis has not been supplied', evidence: []});
   const handoff = {
-    ready: semantic === 'REVIEW_RECORDED',
-    reason: semantic === 'REVIEW_RECORDED' ? null : semantic === 'NEEDS_REVIEW' ? 'UNRESOLVED_ISSUES' : 'REVIEW_REQUIRED',
+    ready: semantic === 'REVIEW_RECORDED'&&voiceReady,
+    reason: !voiceReady?'PRODUCTION_VOICE_UNRESOLVED':semantic === 'REVIEW_RECORDED' ? null : semantic === 'NEEDS_REVIEW' ? 'UNRESOLVED_ISSUES' : 'REVIEW_REQUIRED',
   };
   const validation = {technical: 'PASS', semantic, reviewer: approval?.reviewer ?? null,
     reviewFingerprint: fingerprint, semanticRequired: input.requireSemanticReview, handoff};
@@ -176,7 +200,9 @@ function buildScript(input: Input, newId: () => string, runId: string, createdAt
   const blocks = mergeSources(input.sources);
   const analysis = analyzeEvidence(input, blocks);
   if (input.requireSemanticReview && !analysis.validation.handoff.ready) {
-    throw new StepError('REVIEW', 'Required semantic review is missing or has unresolved issues');
+    throw new StepError('REVIEW', analysis.validation.handoff.reason==='PRODUCTION_VOICE_UNRESOLVED'?
+      'Production voice requirement needs unambiguous source narration or explicit silence':
+      'Required semantic review is missing or has unresolved issues');
   }
   const prior = scriptIdentity(input.previous?.script);
   const id = prior.id ?? newId();

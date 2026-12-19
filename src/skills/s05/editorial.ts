@@ -8,6 +8,8 @@ import type {Shot} from '../s04/engine.ts';
 import {contains,evaluateEdit,length,overlaps,validateEditMap,validateRange} from './engine.ts';
 import type {Clip,EditMap,Gap,Range,TopTint,Transition} from './engine.ts';
 import type {Document,loadEditRequest} from './input.ts';
+import {auditEdit,editorialProfiles} from './intelligence.ts';
+import type {Genre} from './intelligence.ts';
 
 type Input=ReturnType<typeof loadEditRequest>;
 const records=(value:Json,label:string)=>list(value,label).map(v=>object(v,label));
@@ -115,8 +117,10 @@ export function compileEdit(input:Input){
   });
   const gaps:Gap[]=records(edit.gaps??[],'Intentional gaps').map(g=>({timeline:range(g.timeline),reason:string(g.reason,'Gap reason')}));
   const transitions:Transition[]=records(edit.transitions??[],'Transitions').map(t=>{
-    requireValid(t.kind==='DISSOLVE','Unsupported transition');
-    return {kind:t.kind,from:string(t.from,'Transition from'),to:string(t.to,'Transition to'),range:range(t.range)};
+    requireValid(t.kind==='DISSOLVE'||t.kind==='SLIDE'||t.kind==='FADE_COLOR','Unsupported transition');
+    return {kind:t.kind,from:string(t.from,'Transition from'),to:string(t.to,'Transition to'),range:range(t.range),
+      ...(t.kind==='FADE_COLOR'?{color:string(t.color,'Transition color')}:{}),
+      ...(t.kind==='SLIDE'&&(t.direction==='LEFT'||t.direction==='RIGHT')?{direction:t.direction}:{})};
   });
   const map={totalFrames:number(edit.totalFrames,'Total frames'),clips,gaps,transitions};
   validateEditMap(map,lengths);
@@ -201,18 +205,19 @@ export function compileEdit(input:Input){
       samples:visual,candidates};
   });
   const cuts=clips.slice(1).map((c,i)=>({frame:c.timeline.startFrame,from:clips[i].id,to:c.id,
-    kind:transitions.some(t=>t.to===c.id)?'DISSOLVE':clips[i].timeline.endFrame<c.timeline.startFrame?'GAP_BOUNDARY':'HARD_CUT'}));
+    kind:transitions.find(t=>t.to===c.id)?.kind??(clips[i].timeline.endFrame<c.timeline.startFrame?'GAP_BOUNDARY':'HARD_CUT')}));
   const transitionDecisions=edit.transitionDecisions===undefined?null:records(edit.transitionDecisions,'Transition decisions').map(d=>{
     const cut=cuts.find(c=>c.frame===d.boundary&&c.from===d.from&&c.to===d.to);
     requireValid(cut,'Unknown transition decision boundary');
     const outgoing=clips.find(c=>c.id===cut.from)!, incoming=clips.find(c=>c.id===cut.to)!;
     const selected=string(d.selected,'Selected transition');
-    const choices=['HARD_CUT','MATCH_CUT','CUT_ON_ACTION','CROSS_DISSOLVE','FADE'];
+    const choices=['HARD_CUT','MATCH_CUT','CUT_ON_ACTION','MOTION_CONTINUITY','CROSS_DISSOLVE','FADE','FADE_COLOR','SLIDE'];
     const candidates=list(d.candidates,'Transition alternatives').map(c=>string(c,'Transition candidate'));
     requireValid(candidates.includes(selected)&&candidates.every(c=>choices.includes(c)),'Invalid transition alternatives');
     const duration=number(d.durationFrames,'Transition duration');
     const dissolve=transitions.find(t=>t.from===cut.from&&t.to===cut.to);
-    requireValid(selected==='CROSS_DISSOLVE'?dissolve&&duration===length(dissolve.range):
+    const renderedKind=selected==='CROSS_DISSOLVE'?'DISSOLVE':selected==='FADE_COLOR'||selected==='SLIDE'?selected:null;
+    requireValid(renderedKind?dissolve?.kind===renderedKind&&duration===length(dissolve.range):
       cut.kind==='HARD_CUT'&&selected!=='FADE'&&duration===0,'Transition decision differs from timeline');
     const reason=string(d.reason,'Transition reasoning'), issue=string(d.issue,'Transition issue');
     const risk=string(d.risk,'Transition risk'), current=string(d.current,'Current transition');
@@ -241,7 +246,23 @@ export function compileEdit(input:Input){
     'Invalid audio intent');
   const tracks=[{id:'picture',kind:'VIDEO',clipIds:clips.map(c=>c.id)},
     {id:'s06-timing',kind:'AUDIO_TIMING_ONLY',clipIds:[]}];
+  const pacing=edit.editorialProfile===undefined?undefined:(()=>{
+    const genre=string(edit.editorialProfile,'Editorial profile') as Genre;
+    requireValid(Object.hasOwn(editorialProfiles,genre),'Unknown editorial profile');
+    const profile=editorialProfiles[genre];
+    const windows=records(edit.readingWindows??[],'Reading windows').map(value=>{
+      const text=string(value.text,'Exact text in planned reading window');
+      const ref=string(value.sourceRef,'Reading evidence');
+      requireValid(text.trim()&&ref.trim(),'Reading window requires text provenance');
+      return {id:ref,range:range(value.range),requiredFrames:Math.ceil([...text.normalize('NFC')].length*
+        fpsNumerator/(profile.readingRate*fpsDenominator))};
+    });
+    const receipt=auditEdit(map,lengths,windows);
+    requireValid(receipt.readability.every(w=>w.status==='PASS'),'A planned reading window is too short');
+    return {genre,profile,...receipt};
+  })();
   return {map,tracks,fpsNumerator,fpsDenominator,timing,decisions,analysis,cuts,voice,audioIntent,
+    ...(pacing?{pacing}:{}),
     ...(transitionDecisions?{transitionDecisions}:{}),
     retiming:'NOT_IMPLEMENTED',audioEdit:{status:'TIMING_CONTRACT_ONLY',offsets:audioOffsets}};
 }

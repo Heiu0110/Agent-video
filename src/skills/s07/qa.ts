@@ -6,12 +6,34 @@ import {decodeWav} from '../s06/dsp.ts';
 import {tool} from '../s06/media.ts';
 import type {loadRenderRequest} from './input.ts';
 import {activeAt,cueBounds} from '../../typography/layout.ts';
+import {evaluate as evaluateMotion} from '../s04/engine.ts';
+import type {MotionProps} from '../s04/MotionPreview.tsx';
+import {evaluateEdit} from '../s05/engine.ts';
+import type {EditMap} from '../s05/engine.ts';
 
 type Input=ReturnType<typeof loadRenderRequest>;
-export const policy='s07-qa-v01.3';
+export const policy='s07-qa-v01.4';
 const levelToleranceDb=1;
 const pcmLsb=1/32768;
 const rgbWidth=96,rgbHeight=170;
+
+export function pictureRepeatKind(motion:MotionProps['motion'],map:EditMap,frame:number,referenceRepeated:boolean){
+  requireValid(Number.isInteger(frame)&&frame>0&&frame<map.totalFrames,'Invalid repeated-frame index');
+  const signature=(at:number)=>canonical(evaluateEdit(map,at).map(mapped=>{
+    const shot=motion.shots.find(shot=>shot.key===mapped.shotKey);
+    requireValid(shot,'Repeated-frame mapping references an unknown motion shot');
+    const poses=evaluateMotion(shot,mapped.frame,[motion.canvas.width/2,motion.canvas.height/2]);
+    return {clip:mapped.clipId,shot:shot.shotRef,opacity:mapped.opacity,
+      effect:mapped.effect??null,tint:mapped.tint??null,
+      layers:shot.layers.map(layer=>({key:layer.key,asset:layer.asset,z:layer.z,
+        pose:poses.get(layer.key)!}))};
+  }));
+  if(signature(frame)===signature(frame-1)){
+    const held=evaluateEdit(map,frame).every(mapped=>map.clips.find(clip=>clip.id===mapped.clipId)?.kind==='HOLD');
+    return held?'INTENTIONAL_HOLD':'EXPECTED_STATIC_CONTENT';
+  }
+  return referenceRepeated?'REFERENCE_STATIC_CONTENT':'MOTION_FREEZE';
+}
 
 export function levelFidelity(master:Float32Array,decoded:Float32Array,lag:number,masterLufs:number|null,decodedLufs:number|null){
   const first=Math.max(0,-lag),last=Math.min(master.length/2,decoded.length/2-lag);
@@ -92,6 +114,7 @@ export function validateMetadata(info:{streams:Record<string,unknown>[];format:R
 }
 
 export function evaluate(input:Input,video:string,folder:string,renderedTypography?:string){
+  const motion=(JSON.parse(input.props.toString('utf8')) as MotionProps).motion;
   const profile=input.profile, frameCount=profile.frames, frameTime=profile.fpsDenominator/profile.fpsNumerator;
   const probe=(args:string[])=>JSON.parse(tool('ffprobe',['-v','error',...args,'-of','json',video]).stdout);
   const fields='stream=codec_type,codec_name,width,height,pix_fmt,color_range,avg_frame_rate,nb_read_frames,duration,sample_rate,channels:format=format_name,duration';
@@ -153,6 +176,7 @@ export function evaluate(input:Input,video:string,folder:string,renderedTypograp
   const approved=readFileSync(reference('approved.gray',lumaFilter,48,86,1)), stride=48*86;
   requireValid(final.length===frameCount*stride&&approved.length===final.length,'Picture sample count mismatch');
   const unexpectedBlack:number[]=[], unexpectedRepeat:number[]=[], approvedRepeats:number[]=[];
+  const repeatClassification:{frame:number;kind:ReturnType<typeof pictureRepeatKind>}[]=[];
   const cutFrames=Array.from(new Set(input.map.clips.map(c=>c.timeline.startFrame))).filter(n=>n>0);
   const cutWindow=new Set(cutFrames.flatMap(n=>[n-2,n-1,n,n+1,n+2]).filter(n=>n>=0&&n<frameCount));
   const cutSamples:{frame:number;meanAbsoluteLumaError:number}[]=[];
@@ -200,8 +224,10 @@ export function evaluate(input:Input,video:string,folder:string,renderedTypograp
       return true;
     };
     if(f&&samePicture(a,final.subarray(start-stride,start))){
-      if(samePicture(b,approved.subarray(start-stride,start))) approvedRepeats.push(f);
-      else if(!input.map.clips.some(c=>c.kind==='HOLD'&&f>=c.timeline.startFrame&&f<c.timeline.endFrame)) unexpectedRepeat.push(f);
+      const kind=pictureRepeatKind(motion,input.map,f,samePicture(b,approved.subarray(start-stride,start)));
+      repeatClassification.push({frame:f,kind});
+      if(kind==='MOTION_FREEZE')unexpectedRepeat.push(f);
+      else approvedRepeats.push(f);
     }
   }
   requireValid(worst<=8&&sum/frameCount<=3&&!unexpectedBlack.length&&!unexpectedRepeat.length,
@@ -209,7 +235,7 @@ export function evaluate(input:Input,video:string,folder:string,renderedTypograp
   const rgbFilter='scale='+rgbWidth+':'+rgbHeight+':flags=area,format=rgb24';
   const color=colorFidelity(sample(video,'final.rgb',rgbFilter),reference('approved.rgb',rgbFilter,rgbWidth,rgbHeight,3),frameCount);
   const picture={comparedFrames:frameCount,meanLumaError:sum/frameCount,worstFrameLumaError:worst,color,
-    tolerance:{mean:3,perFrame:8},unexpectedBlack,unexpectedRepeat,approvedRepeats,cutSamples};
+    tolerance:{mean:3,perFrame:8},unexpectedBlack,unexpectedRepeat,approvedRepeats,repeatClassification,cutSamples};
   const sheet=(name:string,frames:number[],cols:number)=>{
     const width=48*cols,height=86*Math.ceil(frames.length/cols), grid=Buffer.alloc(width*height);
     for(const [i,frame] of frames.entries()) for(let y=0;y<86;y++){
@@ -284,7 +310,7 @@ export function evaluate(input:Input,video:string,folder:string,renderedTypograp
   const pending=(id:string,method:string):Check=>({id,required:true,applicable:true,status:'NOT_RUN',method,
     measurement:null,evidence:[],reason:'Requires human review of this exact final MP4'});
   const checks=[check('technical','FFprobe metadata/cadence and full FFmpeg decode',{metadata,cadenceError,fastStart:true},['final-video.mp4']),
-    check('picture','All decoded frames compared at 48x86 luma and 96x170 RGB; repeat/black compared to approved picture',picture,['contact-sheet.bmp',...(cutWindow.size?['cut-boundaries.bmp']:[])]),
+    check('picture','All decoded frames compared at 48x86 luma and 96x170 RGB; repeats classified using approved frame mapping and evaluated motion state',picture,['contact-sheet.bmp',...(cutWindow.size?['cut-boundaries.bmp']:[])]),
     check('audio','AAC decoded against approved PCM; aligned RMS and FFmpeg integrated loudness delta; S06 event anchors',audio,['audio-measurements.json']),
     input.typography?check('captions','Pinned Remotion typography, approved text and frame ranges, and caption-aware picture comparison',
       {fingerprint:input.typography.fingerprint,cues:input.typography.overlay.cues.length,captionFrames,worstCaptionLuma,

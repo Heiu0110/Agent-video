@@ -2,7 +2,7 @@ export type Range={startFrame:number;endFrame:number};
 export type TopTint={color:string;opacity:number;falloff:number;frames:number};
 export type Clip={id:string;shotKey:string;source:Range;timeline:Range;kind:'CLIP'|'HOLD';reason:string|null;topTint?:TopTint};
 export type Gap={timeline:Range;reason:string};
-export type Transition={from:string;to:string;range:Range;kind:'DISSOLVE'};
+export type Transition={from:string;to:string;range:Range;kind:'DISSOLVE'|'FADE_COLOR'|'SLIDE';color?:string;direction?:'LEFT'|'RIGHT'};
 export type EditMap={totalFrames:number;clips:Clip[];gaps:Gap[];transitions:Transition[]};
 export function ensure(condition:unknown,message:string):asserts condition {
   if(!condition) throw new Error(message);
@@ -20,10 +20,11 @@ export function validateRange(r:Range,max:number){
 export function evaluateEdit(map:EditMap,frame:number){
   ensure(Number.isInteger(frame)&&frame>=0&&frame<map.totalFrames,'Timeline frame outside edit');
   const hits=map.clips.filter(c=>contains(c.timeline,frame));
-  const mapped=(clip:Clip,opacity:number)=>{
+  const mapped=(clip:Clip,opacity:number,effect?:{translatePercent?:number;color?:string;colorOpacity?:number})=>{
     const local=frame-clip.timeline.startFrame;
     const tint=clip.topTint;
     return {clipId:clip.id,shotKey:clip.shotKey,frame:clip.source.startFrame+(clip.kind==='HOLD'?0:local),opacity,
+      ...(effect?{effect}:{}),
       ...(tint&&local<tint.frames?{tint:{color:tint.color,opacity:tintOpacity(tint,local),falloff:tint.falloff}}:{})};
   };
   if(hits.length===0){
@@ -34,7 +35,10 @@ export function evaluateEdit(map:EditMap,frame:number){
   ensure(hits.length===2,'More than two clips overlap at '+frame);
   const t=map.transitions.find(t=>t.from===hits[0].id && t.to===hits[1].id && contains(t.range,frame));
   ensure(t,'Undeclared overlap at '+frame);
-  return [mapped(hits[0],1),mapped(hits[1],(frame-t.range.startFrame+1)/(length(t.range)+1))];
+  const progress=(frame-t.range.startFrame+1)/(length(t.range)+1);
+  if(t.kind==='SLIDE')return [mapped(hits[0],1),mapped(hits[1],1,{translatePercent:(1-progress)*(t.direction==='RIGHT'?-100:100)})];
+  if(t.kind==='FADE_COLOR')return [mapped(progress<.5?hits[0]:hits[1],1,{color:t.color,colorOpacity:1-Math.abs(2*progress-1)})];
+  return [mapped(hits[0],1),mapped(hits[1],progress)];
 }
 export function validateEditMap(map:EditMap,shotLengths:Map<string,number>) {
   ensure(Number.isInteger(map.totalFrames)&&map.totalFrames>=1&&map.totalFrames<=18000,'Invalid total frame count');
@@ -56,7 +60,9 @@ export function validateEditMap(map:EditMap,shotLengths:Map<string,number>) {
   const pairs=new Set<string>();
   for(const t of map.transitions){
     const a=ids.get(t.from),b=ids.get(t.to);
-    ensure(a&&b&&map.clips.indexOf(b)===map.clips.indexOf(a)+1&&t.kind==='DISSOLVE','Invalid transition refs');
+    ensure(a&&b&&a.kind==='CLIP'&&b.kind==='CLIP'&&map.clips.indexOf(b)===map.clips.indexOf(a)+1&&
+      (t.kind==='DISSOLVE'||t.kind==='FADE_COLOR'&&typeof t.color==='string'&&/^#[\da-f]{6}$/iu.test(t.color)||
+       t.kind==='SLIDE'&&(t.direction==='LEFT'||t.direction==='RIGHT')),'Invalid transition refs or parameters');
     ensure(!pairs.has(a.id),'Duplicate transition');pairs.add(a.id);
     validateRange(t.range,map.totalFrames);
     ensure(t.range.startFrame===b.timeline.startFrame&&t.range.endFrame===a.timeline.endFrame&&
