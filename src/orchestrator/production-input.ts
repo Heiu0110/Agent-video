@@ -2,6 +2,10 @@ import {object, requireValid, sha256, string} from '../skills/s01/input.ts';
 import type {Json} from './runtime.ts';
 
 const capabilities = [
+  ['production-profile-routing', 'PARTIAL', 'Canonical script or SPP with explicit scene profiles',
+    'Shared Coordinator proposal for EDUCATION_MOTION, ANIMATED_EXPLAINER_2D or QUIZ_MOTION',
+    'Routing verified by targeted tests. Native recipes, benchmarks and human review are tracked separately.',
+    ['S01','S02','S03','S04','S05','S06','S07'], 'docs/production-profiles.md', 'B03-V2'],
   ['vector-motion', 'VERIFIED', 'Authored SVG and keyframes', '2D motion preview', 'Vector-first; no automatic rigging', ['S03', 'S04'], 'output/r09.1-b01/B01-BENCHMARK-REPORT.md', 'B01 V01'],
   ['imported-narration', 'VERIFIED', 'Pinned narration WAV', 'Mixed audio and segment timing', 'Imported speech; no integrated synthesis', ['S06'], 'output/r09.2-b02/B02-BENCHMARK-REPORT.md', 'B02 R09.2h'],
   ['sidecar-captions', 'VERIFIED', 'Approved narration and segment timing', 'SRT sidecar', 'Segment timing only', ['S06', 'S07'], 'output/r09.2-b02/s07-production-review/qa-receipt.json', 'B02 V01'],

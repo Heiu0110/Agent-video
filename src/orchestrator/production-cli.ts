@@ -21,6 +21,7 @@ import {loadAudioRequest} from '../skills/s06/input.ts';
 import {compileAudio} from '../skills/s06/planner.ts';
 import {soundDesignPreview} from '../skills/s06/sound-design.ts';
 import {requiredCoverage} from '../skills/s06/coverage.ts';
+import {productionProfilePlan} from './production-profiles.ts';
 import {measureEarlyVoice} from './early-voice.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
@@ -105,7 +106,7 @@ function main() {
   requireValid(!authorizationFile || policy === 'DIRECTOR', 'Creative authorization requires DIRECTOR');
   requireValid(scope===undefined||policy==='DIRECTOR','Scoped delegation requires DIRECTOR');
   const preferences=preferenceArg ? JSON.parse(front(preferenceArg.slice('--preferences='.length))) as Json : {};
-  const proposal=scriptProposal(brief,templates,preferences);
+  const proposal={...scriptProposal(brief,templates,preferences),productionProfiles:productionProfilePlan(brief.script,brief.metadata)};
   const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates, preferences,scope) : null;
   const plan = {policy, reference: brief.reference, metadata: brief.metadata,
     requirements: brief.assessments, preflight: brief.status, tasks: graph,

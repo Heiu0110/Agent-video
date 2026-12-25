@@ -12,6 +12,7 @@ export const voices = [
   {id:'EN_US_M01', preset:'am_michael', language:'en-US', provider:'kokoro', casting:'CANDIDATE'},
   {id:'EN_GB_F01', preset:'bf_emma', language:'en-GB', provider:'kokoro', casting:'CANDIDATE'},
   {id:'EN_GB_M01', preset:'bm_george', language:'en-GB', provider:'kokoro', casting:'CANDIDATE'},
+  {id:'VN_F02', preset:'Ngọc Huyền', language:'vi-VN', provider:'vieneu', casting:'B03_V2_APPROVED'},
 ] as const;
 
 export const deliveryProfiles = {

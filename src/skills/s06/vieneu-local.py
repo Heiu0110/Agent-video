@@ -37,8 +37,8 @@ import numpy as np
 import soundfile as sf
 from vieneu import Vieneu
 
-if request["pace"] != 1 or request["preset"] not in ("Ngọc Linh", "Xuân Vĩnh"):
-    raise ValueError("This pinned VieNeu adapter supports its two presets at natural pace")
+if request["pace"] != 1 or request["preset"] not in ("Ngọc Linh", "Xuân Vĩnh", "Ngọc Huyền"):
+    raise ValueError("This pinned VieNeu adapter supports only registered presets at natural pace")
 tts = Vieneu(mode="v3turbo", device="cpu", backend="onnx", precision="fp32", threads=4,
              backbone_repo=str(root / "model"), onnx_dir=str(root / "model/onnx_update"))
 if tts.backend != "onnx" or tts.sample_rate != 48000:

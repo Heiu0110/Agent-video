@@ -13,7 +13,7 @@ import {castVoicePlan,technicalSpeechQa} from '../skills/s06/voice-engine.ts';
 export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,Json>){
   const scope=object(scopeValue,'Approved production scope'),settings=object(scope.earlyVoice,'Early voice policy');
   requireValid(scope.voice==='REQUIRED'&&brief.reference.format==='SPP-1.0','Early voice requires a narrated SPP');
-  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds'].includes(k)),
+  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish'].includes(k)),
     'Invalid early voice policy');
   if(settings.durationRangeSeconds!==undefined){
     const range=list(settings.durationRangeSeconds,'Approved duration range');
@@ -62,7 +62,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
         exactSpokenText:text.slice(start,end),spokenSpan:{start,end},pauseAfterMs:childIndex===children.length-1?(base.pauseAfterMs??0):0};
     });
   });
-  const voicePlan={segments};
+  const voicePlan={segments,...(settings.reuseEnglish===undefined?{}:{reuseEnglish:settings.reuseEnglish})};
   const cast=castVoicePlan(voicePlan,script);
   const sourceOrder=list(script.segments,'Script order').map(v=>string(object(v,'Segment').id,'Segment ID'));
   for(const value of list(script.segments,'Verified script')){

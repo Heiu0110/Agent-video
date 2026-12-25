@@ -4,7 +4,7 @@ import {basename, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {adaptScript, capabilityProfile} from '../../orchestrator/production-input.ts';
 import {canonical} from '../../orchestrator/runtime.ts';
-import {object, requireValid, sha256} from '../s01/input.ts';
+import {object, readInput, requireValid, sha256, string} from '../s01/input.ts';
 import {loadPinnedArtifact} from '../s02/input.ts';
 import {castVoicePlan, deliveryProfiles, technicalSpeechQa, voiceCacheKey, voices} from './voice-engine.ts';
 import {tool} from './media.ts';
@@ -45,6 +45,21 @@ function main(){
       object(validation.handoff,'Script handoff').ready===true,'S01 must have matching creative approval');
   }
   const segments=castVoicePlan(brief.metadata.voicePlan,approved);
+  const voicePlan=object(brief.metadata.voicePlan,'Voice plan');
+  const reuse=voicePlan.reuseEnglish===undefined?null:(()=>{
+    requireValid(approved&&!sample,'English reuse requires a verified current source');
+    const ref=object(voicePlan.reuseEnglish,'Prior voice report pin');
+    const bytes=readInput(resolve('output'),string(ref.file,'Prior voice report'));
+    requireValid(sha256(bytes)===ref.sha256,'Prior voice report checksum mismatch');
+    const report=JSON.parse(bytes.toString('utf8'));
+    requireValid(report.status==='TECHNICALLY_VERIFIED'&&report.scope==='VOICE_PREFLIGHT'&&Array.isArray(report.segments),'Invalid prior voice report');
+    const old=loadPinnedArtifact(resolve('output'),report.sourcePin,'S01','Script',2).document;
+    const validation=object(old.validation,'Prior semantic validation');
+    requireValid(validation.semantic==='REVIEW_RECORDED'&&validation.reviewFingerprint===report.sourcePin.reviewFingerprint,
+      'Prior voice source lacks approval');
+    const index=(value:unknown)=>new Map((value as Record<string,unknown>[]).map(row=>[row.id,row]));
+    return {report,old:index(old.segments),current:index(approved.segments)};
+  })();
   const dir=resolve('output/voice',runId);
   const results=segments.map(segment=>{
     if(brief.status!=='READY')return {segment,status:'BLOCKED',reason:'SPP capability preflight did not pass'};
@@ -53,7 +68,7 @@ function main(){
     if((!english&&segment.pace!==1)||segment.direction.tone!=='neutral'||segment.direction.emotion!=='neutral'){
       return {segment,status:'BLOCKED',reason:'Preset prosody required; VieNeu supports natural pace only'};
     }
-    if(command==='plan')return {segment,status:'PLANNED'};
+    if(command==='plan'&&!(reuse&&english))return {segment,status:'PLANNED'};
     const takeValue=object(brief.metadata.voicePlan,'Voice plan').takes;
     const takes=takeValue===undefined?{}:object(takeValue,'Segment takes');
     const take=Object.hasOwn(takes,segment.id)?takes[segment.id]:0;
@@ -61,12 +76,36 @@ function main(){
     const provider=english?registry.kokoro:registry.vieneu;
     const adapter=english?kokoroBridge:bridge;
     const modelPin=english?sha256(readFileSync(kokoroLock)):providerPin;
-    const key=voiceCacheKey(segment,sha256(canonical({providerPin:modelPin,bridge:sha256(readFileSync(adapter)),provider})),take);
+    const enginePin=sha256(canonical({providerPin:modelPin,bridge:sha256(readFileSync(adapter)),provider}));
+    const prior=reuse&&english?(()=>{
+      const current=reuse.current.get(segment.id);
+      requireValid(current,'Current reused segment is missing');
+      const matches=reuse.report.segments.filter((row: {segment:typeof segment})=>{
+        const old=reuse.old.get(row.segment.id);
+        if(!old||old.key!==current.key||old.revision!==current.revision||old.text!==current.text||
+           canonical(old.sourceRef as never)!==canonical(current.sourceRef as never))return false;
+        const {id:_oldId,pauseMs:_oldPause,...priorCast}=row.segment;
+        const {id:_newId,pauseMs:_newPause,...currentCast}=segment;
+        return canonical(priorCast)===canonical(currentCast);
+      });
+      requireValid(matches.length===1,'No exact verified English WAV for source segment '+segment.id);
+      const row=matches[0];
+      requireValid(row.status==='TECHNICALLY_VERIFIED'&&row.take===take&&row.provenance.providerPin===modelPin&&
+        row.provenance.key===voiceCacheKey(row.segment,enginePin,take),'Prior English synthesis identity mismatch');
+      const file='voice/cache/'+row.provenance.key+'/voice.wav';
+      requireValid(row.importAsset.file===file&&sha256(readInput(resolve('output'),file))===row.importAsset.sha256,
+        'Prior English WAV checksum mismatch');
+      return row;
+    })():null;
+    const key=prior?.provenance.key??voiceCacheKey(segment,enginePin,take);
     const cacheRoot=resolve('output/voice/cache'), cache=join(cacheRoot,key);
     const wav=join(cache,'voice.wav'), receipt=join(cache,'receipt.json');
     let cacheHit=false;
     try{
-      if(existsSync(cache)){
+      if(prior){
+        requireValid(existsSync(cache),'Pinned reuse cache missing');
+        cacheHit=true;
+      }else if(existsSync(cache)){
         cacheHit=true;
       }else{
         const interpreter=english?join(kokoroRoot,'.venv/Scripts/python.exe'):python;
@@ -98,7 +137,7 @@ function main(){
         timeline:{measuredSeconds:qa.seconds,pauseAfterMs:segment.pauseMs},
         importAsset:{provider:'IMPORTED',file:'voice/cache/'+key+'/voice.wav',sha256:digest,
           source:provider.model+' '+segment.voice.preset,license:provider.license},
-        provenance:{key,provider,providerPin:modelPin}};
+        provenance:{key,provider,providerPin:modelPin,...(prior?{reusedSourcePin:reuse!.report.sourcePin,reusedSegmentId:prior.segment.id}:{})}};
     }catch(error){return {segment,status:'BLOCKED',reason:(error as Error).message};}
   });
   const status=results.some(x=>x.status==='BLOCKED')?'BLOCKED':command==='plan'?'PLANNED':'TECHNICALLY_VERIFIED';
