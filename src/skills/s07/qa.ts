@@ -5,6 +5,7 @@ import {requireValid,sha256} from '../s01/input.ts';
 import {decodeWav} from '../s06/dsp.ts';
 import {tool} from '../s06/media.ts';
 import type {loadRenderRequest} from './input.ts';
+import {contrast} from '../../typography/education.ts';
 import {activeAt,cueBounds} from '../../typography/layout.ts';
 import {evaluate as evaluateMotion} from '../s04/engine.ts';
 import type {MotionProps} from '../s04/MotionPreview.tsx';
@@ -163,6 +164,16 @@ export function evaluate(input:Input,video:string,folder:string,renderedTypograp
           const length=(right-left)*channels;
           for(let y=top;y<bottom;y++){
             const position=f*bytes+(y*w+left)*channels;
+            if(channels===3&&cue.component?.open){
+              requireValid(readSync(base,row,0,length,position)===length,'Missing open typography background pixels');
+              const {foreground,accent=foreground}=cue.component.design;
+              for(let i=0;i<length;i+=3){
+                const background='#'+row.toString('hex',i,i+3);
+                requireValid([foreground,accent].every(color=>
+                  Math.max(contrast(color,background),contrast(background,color))>=4.5),
+                'Open typography background fails contrast: '+cue.id+' frame '+f);
+              }
+            }
             requireValid(readSync(overlay,row,0,length,position)===length,'Missing typography reference pixels');
             requireValid(writeSync(base,row,0,length,position)===length,'Incomplete typography comparison reference');
           }

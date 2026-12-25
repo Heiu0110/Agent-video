@@ -35,9 +35,12 @@ export function requestFor(id: TaskId, draft: Json, brief: Brief, pins: Partial<
     r[field] = pin;
   }
   if (id === 's01') {
-    requireValid(r.sources === undefined || canonical(r.sources) === canonical([{key: 'canonical', text: brief.script}]),
+    const handoff=object(brief.metadata.productionHandoff??{},'Production handoff');
+    const source={key:'canonical',text:brief.script,
+      ...(handoff.segmentBoundaries===undefined?{}:{segmentBoundaries:handoff.segmentBoundaries})};
+    requireValid(r.sources === undefined || canonical(r.sources) === canonical([source]),
       'S01 sources must match the canonical script');
-    r.sources = [{key: 'canonical', text: brief.script}];
+    r.sources = [source];
     r.requireSemanticReview = true;
   }
   if (id === 's05-draft' || id === 's05-freeze') {

@@ -138,7 +138,11 @@ function previousSource(value: Json): Source {
     'Previous source checksum or encoding mismatch');
   const segmentKeys = source.segmentKeys === null ? null :
     list(source.segmentKeys, 'Previous source segmentKeys').map((item) => string(item, 'Previous segment key'));
-  return {key, locator, format, sha256: source.sha256, originalText, segmentKeys};
+  const boundaries=source.segmentBoundaries===undefined?undefined:list(source.segmentBoundaries,'Previous segment boundaries').map(value=>{
+    requireValid(typeof value==='number','Previous segment boundary must be a number');return value;
+  });
+  return {key, locator, format, sha256: source.sha256, originalText, segmentKeys,
+    ...(boundaries===undefined?{}:{segmentBoundaries:boundaries})};
 }
 
 function scriptIdentity(doc: Record<string, Json> | undefined) {

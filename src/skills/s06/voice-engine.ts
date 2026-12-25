@@ -29,19 +29,35 @@ export function castVoicePlan(value:Json, approved?:Doc){
   const plan=object(value,'SPP voicePlan');
   const assigned=new Map<string,typeof voices[number]>();
   const ids=new Set<string>();
+  const spans=new Map<string,{text:string;ranges:{start:number;end:number}[]}>();
+  let previousId:string|undefined;
   const rows=list(plan.segments,'Voice segments');
-  return rows.map(row=>{
+  const cast=rows.map(row=>{
     const entry=object(row,'Voice segment');
     const id=string(entry.segmentId,'Segment ID'), sceneId=string(entry.sceneId,'Scene ID');
     const speakerId=string(entry.speakerId,'Speaker ID'), text=string(entry.exactSpokenText,'Exact spoken text');
-    requireValid(!ids.has(id)&&text.trim()===text&&/\S/u.test(text),'Duplicate segment ID or invalid spoken text');
+    requireValid(text.trim()===text&&/\S/u.test(text),'Duplicate segment ID or invalid spoken text');
+    const range=entry.spokenSpan===undefined?null:object(entry.spokenSpan,'Approved synthesis span');
+    requireValid(!ids.has(id)||range&&spans.has(id)&&previousId===id,'Duplicate segment ID or unordered synthesis spans');
     ids.add(id);
+    previousId=id;
+    let spokenSpan:{start:number;end:number}|undefined;
     if(approved){
       const matches=list(approved.segments,'Approved segments').map(x=>object(x,'Source segment'))
         .filter(x=>x.id===id&&x.revision===entry.segmentRevision);
-      requireValid(matches.length===1&&narrationExcerpts(approved,matches[0]).includes(text),
+      requireValid(matches.length===1,'Exact spoken text must match approved S01 segment and revision: '+id);
+      const excerpts=narrationExcerpts(approved,matches[0]);
+      if(range){
+        const {start,end}=range;
+        requireValid(Object.keys(range).length===2&&typeof start==='number'&&Number.isSafeInteger(start)&&start>=0&&
+          typeof end==='number'&&Number.isSafeInteger(end)&&end>start&&excerpts.length===1&&end<=excerpts[0].length&&
+          excerpts[0].slice(start,end)===text&&/[\p{L}\p{N}]/u.test(text),'Invalid approved synthesis span');
+        const source=spans.get(id)??{text:excerpts[0],ranges:[]};
+        requireValid(source.ranges.every(prior=>prior.end<=start),'Overlapping or reordered synthesis spans');
+        source.ranges.push({start,end});spans.set(id,source);spokenSpan={start,end};
+      }else requireValid(excerpts.includes(text),
         'Exact spoken text must match approved S01 segment and revision: '+id);
-    }
+    }else requireValid(!range,'Synthesis spans require an approved source');
     const selected=entry.voicePreference==null?null:voices.find(v=>v.id===entry.voicePreference);
     const requestedLocale=string(entry.language??plan.language??selected?.language??'en','Language').toLowerCase();
     const locale=requestedLocale==='en'&&selected?.language.startsWith('en-')?selected.language.toLowerCase():requestedLocale;
@@ -66,8 +82,17 @@ export function castVoicePlan(value:Json, approved?:Doc){
     requireValid(typeof pace==='number'&&Number.isFinite(pace)&&pace>=.75&&pace<=1.25,'Invalid speaking pace');
     requireValid(typeof pauseMs==='number'&&Number.isSafeInteger(pauseMs)&&pauseMs>=0&&pauseMs<=15000,'Invalid pause');
     const direction={tone:string(entry.tone??'neutral','Tone'),emotion:string(entry.emotion??'neutral','Emotion')};
-    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction};
+    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(spokenSpan?{spokenSpan}:{})};
   });
+  for(const source of spans.values()){
+    let end=0;
+    for(const range of source.ranges){
+      requireValid(!/\S/u.test(source.text.slice(end,range.start)),'Missing approved speech between synthesis spans');
+      end=range.end;
+    }
+    requireValid(!/\S/u.test(source.text.slice(end)),'Missing approved speech after synthesis spans');
+  }
+  return cast;
 }
 
 export function voiceCacheKey(segment:ReturnType<typeof castVoicePlan>[number], providerPin:string, take=0){

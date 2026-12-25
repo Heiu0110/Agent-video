@@ -8,7 +8,7 @@ import {pin} from '../skills/s06/input.ts';
 import {glyphCoverage} from './font.ts';
 import {cueBounds, intersects, overlaps, presets} from './layout.ts';
 import type {Anchor, Overlay, Preset, Range, TextCue, TextLine} from './layout.ts';
-import {components,contrast,defaultDesign,educationalRoles,luminance} from './education.ts';
+import {components,contrast,defaultDesign,educationalRoles} from './education.ts';
 import type {Card,Component,Placement} from './education.ts';
 
 type Context = MotionContext & {root: string; frames: number; width: number; height: number;
@@ -35,8 +35,8 @@ export function resolveTypography(request: unknown, ctx: Context) {
       (accent===undefined || typeof accent==='string' && /^#[a-f\d]{6}$/iu.test(accent)) &&
       typeof scale==='number' && scale>=.85 && scale<=1.2 && typeof radius==='number' && radius>=0 && radius<=40,
     'Invalid typography design tokens');
-    requireValid(luminance(background)<=.12 && luminance(foreground)>=.60 && contrast(foreground,background)>=4.5 &&
-      (accent===undefined||luminance(accent)>=.60&&contrast(accent,background)>=4.5),'Component palette fails contrast policy');
+    const ratio=(color:string)=>Math.max(contrast(color,background),contrast(background,color));
+    requireValid(ratio(foreground)>=4.5 && (accent===undefined||ratio(accent)>=4.5),'Component palette fails contrast policy');
     return {background,foreground,scale,radius,...(accent===undefined?{}:{accent})};
   };
   const card=(value:unknown,lines:TextLine[]):Card|undefined=>{
@@ -45,6 +45,7 @@ export function resolveTypography(request: unknown, ctx: Context) {
     const kind=string(component.kind,'Component kind') as Component;
     requireValid(Object.hasOwn(components,kind),'Unknown educational component');
     const config=components[kind];
+    requireValid(component.open===undefined||typeof component.open==='boolean','Invalid typography panel mode');
     const visual=component.visual;
     requireValid(visual===undefined||typeof visual==='string'&&Object.hasOwn(visualModes,visual),'Unknown visual direction');
     requireValid(lines.length>=config.min&&lines.length<=config.max,'Wrong line count for '+kind);
@@ -63,7 +64,7 @@ export function resolveTypography(request: unknown, ctx: Context) {
         x>=0&&y>=0&&width>0&&height>0&&x+width<=1&&y+height<=1,'Invalid normalized placement');
       placement={x,y,width,height};
     }
-    return {kind,design:theme(component.design,visual as VisualMode|undefined),...(visual?{visual:visual as VisualMode}:{}),
+    return {kind,design:theme(component.design,visual as VisualMode|undefined),...(component.open===true?{open:true as const}:{}),...(visual?{visual:visual as VisualMode}:{}),
       ...(placement?{placement}:{}),...(typeof progress==='number'?{progress}:{}),...(typeof answerLine==='number'?{answerLine}:{})};
   };
   requireValid(fontInputs.length>0 && fontInputs.length<=4,'Specify one to four pinned TrueType fonts');

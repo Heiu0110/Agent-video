@@ -39,3 +39,13 @@ Kokoro đề xuất tải một model INT8 từ release model-files-v1.1 (~114 M
 - [Kokoro ONNX INT8 và release assets](https://github.com/thewh1teagle/kokoro-onnx/blob/main/examples/with_quant.py)
 - [Kokoro ONNX dependencies](https://pypi.org/project/kokoro-onnx/)
 - [Piper training-chain guidance](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md)
+
+## R10.9a — Early Voice compatibility
+
+`DIRECTOR-SCOPE-1.0.earlyVoice` giữ cấu hình một giọng cũ hoặc nhận `casting` theo đúng thứ tự `spoken`. Mỗi mục khai báo `voiceId`, `locale`, `speakerId`, `pace` và tùy chọn `pauseAfterMs`. `sceneKeys` có thể lặp liên tiếp để gom nhiều câu trong một scene; quay lại scene đã kết thúc bị từ chối. `durationRangeSeconds` là giới hạn sau đo, không phải ước tính hoặc quyền ép tốc độ.
+
+Với câu trộn ngôn ngữ, `synthesisSpans` khai báo offset UTF-16 `[start,end)` trong exact approved narration cùng override casting khi cần. Không được thiếu ký tự khác whitespace, chồng lấn, đổi thứ tự hoặc tổng hợp từ segment/revision khác. Các phần giữ provider/model fingerprint, WAV checksum và sample count riêng. Coordinator ghép PCM theo thứ tự vào một WAV cho mỗi đơn vị narration gốc; không đổi sample rate, gain, pitch hoặc text. S06 vẫn nhận một cue/caption nguyên câu, không phải word alignment.
+
+S01 có thể nhận `sources[].segmentBoundaries` đã ghim trong `productionHandoff` để phân đoạn kịch bản có nhiều câu trên cùng dòng mà không chèn ký tự vào Canonical Script. Offset áp dụng sau chuẩn hóa newline; không cắt giữa surrogate pair. `spoken[].segmentKey` phân biệt các excerpt giống nhau tại những vị trí nguồn khác nhau. Mặc định phân đoạn theo paragraph được giữ nguyên.
+
+Cache mỗi synthesis child tiếp tục dùng voice engine hiện hành: exact text, source identity/span, speaker, locale, voice, pace, provider fingerprint và take thuộc cache identity. Chỉ đổi một child không làm đổi cache key các child còn lại; measured scene/timeline và downstream vẫn phải được xác minh lại. `early-voice.document.scenes` bàn giao range và segmentIndices đã gom, còn `segments` bàn giao WAV nguyên đơn vị cùng provenance của các child. Không tự suy ra pronunciation, naturalness hoặc listening PASS.

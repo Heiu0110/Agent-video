@@ -23,7 +23,8 @@ export function scopedTemplates(brief:Brief,scopeValue:Json,submitted:Record<str
   requireValid(voice==='REQUIRED'||voice==='SILENT'||voice==='UNSPECIFIED','Director scope must declare voice intent');
   const spoken=list(scope.spoken,'Approved spoken spans').map(entry=>{
     const span=object(entry,'Spoken span');
-    return {source:string(span.source,'Exact source block'),text:string(span.text,'Exact spoken excerpt')};
+    return {source:string(span.source,'Exact source block'),text:string(span.text,'Exact spoken excerpt'),
+      ...(span.segmentKey===undefined?{}:{segmentKey:string(span.segmentKey,'Exact source segment key')})};
   });
   const recipes=object(scope.recipes,'Bounded production recipes');
   requireValid(!Object.hasOwn(recipes,'s01')&&Object.keys(recipes).every(id=>Object.hasOwn(productionTasks,id)),'Unknown or reserved scope recipe');
@@ -32,7 +33,11 @@ export function scopedTemplates(brief:Brief,scopeValue:Json,submitted:Record<str
     requireValid(Object.keys(productionTasks[id as TaskId].deps).every(key=>!Object.hasOwn(recipe,key)),
       'Scope recipe cannot prebind verified upstream: '+id);
   }
-  const templates:Record<string,Json>={...recipes,s01:{analysis:classifyCanonical(brief.script,voice,spoken)}};
+  const handoff=object(brief.metadata.productionHandoff??{},'Production handoff');
+  const boundaries=handoff.segmentBoundaries===undefined?undefined:list(handoff.segmentBoundaries,'Canonical segmentation').map(value=>{
+    requireValid(typeof value==='number','Canonical segmentation offset must be numeric');return value;
+  });
+  const templates:Record<string,Json>={...recipes,s01:{analysis:classifyCanonical(brief.script,voice,spoken,boundaries)}};
   for(const [key,value] of Object.entries(submitted)){
     requireValid(Object.hasOwn(recipes,key),'Task is outside approved recipe scope: '+key);
     const recipe=object(recipes[key],'Scoped recipe'), request=object(value,'Late execution recipe');

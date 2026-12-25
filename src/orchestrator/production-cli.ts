@@ -17,6 +17,10 @@ import {educationalDirection} from '../typography/planning.ts';
 import {resolveBindings} from './runtime-bindings.ts';
 import type {BindingProof} from './runtime-bindings.ts';
 import {materializePreview} from './technical-preview.ts';
+import {loadAudioRequest} from '../skills/s06/input.ts';
+import {compileAudio} from '../skills/s06/planner.ts';
+import {soundDesignPreview} from '../skills/s06/sound-design.ts';
+import {requiredCoverage} from '../skills/s06/coverage.ts';
 import {measureEarlyVoice} from './early-voice.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
@@ -177,7 +181,11 @@ function main() {
             template={...draft,edit:{...object(edit,'Draft edit'),state:'FROZEN'}};
           }
           if(template===undefined&&authority&&id==='s06-final'){
-            template={plan:savedRequest('s06-provisional').plan};
+            const plan=object(savedRequest('s06-provisional').plan,'Verified provisional plan');
+            if(scope!==undefined&&plan.soundDesign!==undefined){
+              const {approval:_approval,...soundDesign}=object(plan.soundDesign,'Verified provisional sound design');
+              template={plan:{...plan,soundDesign}};
+            }else template={plan};
           }
           if (template === undefined && id !== 's01') {
             status = 'WAITING_INPUT';
@@ -356,6 +364,25 @@ function main() {
                 artifactSha256: ref.sha256, exportSha256: sha256(exportBytes), reviewFingerprint: reviewFingerprint(exportDoc)};
               return {pin, doc: verifyPin(id, pin), requestFile: fromOutput(requestPath),requestSha256:sha256(readFileSync(requestPath))};
             };
+            if (scope!==undefined && authority && (id==='s06-provisional'||id==='s06-final')) {
+              const plan=object(native.plan,'Native audio plan');
+              if (plan.soundDesign!==undefined) {
+                const design=object(plan.soundDesign,'Bounded sound design');
+                requireValid(design.approval===undefined,'Bounded sound design cannot supply its own approval');
+                const input=loadAudioRequest(snapshot(native,'-sound-design-preview'));
+                const compiled=compileAudio(input);
+                for(const cue of compiled.cues.filter(cue=>cue.role!=='VOICE')){
+                  const asset=compiled.assets.find(asset=>asset.id===cue.assetId);
+                  requireValid(asset?.provider==='IMPORTED','Delegated supplemental audio requires a pinned imported asset');
+                }
+                const preview=soundDesignPreview(input,compiled);
+                requireValid(preview,'Native sound design is missing');
+                requiredCoverage(input,compiled,new Set(preview.content.events.map(event=>event.cueId)));
+                const decision=delegatedDecision(id,authority,preview.fingerprint,preview);
+                decisions.push(decision);
+                native={...native,plan:{...plan,soundDesign:{...design,approval:decision.native}}};
+              }
+            }
             let result = execute(native, native === request ? '' : '-director');
             if (!result) break;
             if(scope!==undefined&&authority&&(id==='s04'||id==='s05-draft')&&native.preview===undefined){

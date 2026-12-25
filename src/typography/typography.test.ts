@@ -143,3 +143,16 @@ test('Pronunciation and comparison cards require explicit approved evidence and 
   assert.doesNotThrow(()=>resolveTypography(request({...candidate,cues:[comparison]}),ctx));
   assert.throws(()=>resolveTypography(request({...candidate,cues:[{...comparison,lines:[...comparison.lines].reverse()}]}),ctx),/ordered/);
 });
+
+test('Light open typography keeps the same contrast floor and exact captions',t=>{
+  const {direction,ctx,cue,request}=fixture(t);
+  const card={...cue,id:'word',anchor:'TOP',timing:'ESTIMATED',
+    lines:[{text:'Spicy',role:'WORD',language:'en-US'}],
+    component:{kind:'VOCABULARY_CARD',open:true,design:{background:'#FFF6E7',foreground:'#29352C'}}};
+  const light={...direction,cues:[cue,card]};
+  const result=resolveTypography(request(light),ctx)!;
+  assert.equal(result.overlay.cues[1].component?.open,true);
+  assert.equal(result.overlay.cues[0].lines[0].text,'Nước chảy.');
+  const weak={...card,component:{...card.component,design:{background:'#FFF6E7',foreground:'#EFD6B6'}}};
+  assert.throws(()=>resolveTypography(request({...direction,cues:[cue,weak]}),ctx),/contrast policy/);
+});

@@ -11,6 +11,7 @@ export type Source = {
   sha256: string;
   originalText: string;
   segmentKeys: string[] | null;
+  segmentBoundaries?: number[];
 };
 
 export const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -81,8 +82,12 @@ export function readManifest(path: string) {
     requireValid(!inline || decode(bytes) === originalText, 'Inline text must be valid Unicode');
     const checksum = sha256(bytes);
     requireValid(entry.sha256 === undefined || entry.sha256 === checksum, 'Source checksum mismatch: ' + key);
+    const boundaries=entry.segmentBoundaries===undefined?undefined:list(entry.segmentBoundaries,'Source segment boundaries').map(value=>{
+      requireValid(typeof value==='number','Source segment boundary must be a number');
+      return value;
+    });
     return {key, format: inline ? 'text' : extension === '.md' ? 'md' : 'txt', locator, sha256: checksum,
-      originalText, segmentKeys};
+      originalText, segmentKeys,...(boundaries===undefined?{}:{segmentBoundaries:boundaries})};
   });
   requireValid(sources.length > 0, 'At least one source is required');
   const prior = spec.previous === undefined ? null : object(spec.previous, 'Previous script');
@@ -99,6 +104,27 @@ export function readManifest(path: string) {
 }
 
 export function normalizeSource(source: Source) {
+  if(source.segmentBoundaries!==undefined){
+    const text=normalize(source.originalText),boundaries=source.segmentBoundaries;
+    let prior=0;
+    requireValid(boundaries.length>0&&boundaries.length<=2000,'Invalid explicit source segmentation');
+    for(const at of boundaries){
+      requireValid(Number.isSafeInteger(at)&&at>prior&&at<text.length&&
+        !(/[\uD800-\uDBFF]/u.test(text[at-1])&&/[\uDC00-\uDFFF]/u.test(text[at])),
+        'Source segment boundaries must be ordered interior character offsets');
+      prior=at;
+    }
+    requireValid(source.segmentKeys===null||source.segmentKeys.length===boundaries.length+1,
+      'segmentKeys must match the number of explicit blocks');
+    const starts=[0,...boundaries],ends=[...boundaries,text.length];
+    return starts.map((start,index)=>{
+      const block=text.slice(start,ends[index]);
+      requireValid(block.trim().length>0,'Explicit source segment is empty');
+      return {startLine:text.slice(0,start).split('\n').length,
+        endLine:text.slice(0,ends[index]).trimEnd().split('\n').length,text:block.trim(),
+        key:canonicalKey(source,index),sourceKey:source.key,sourceSha256:source.sha256};
+    });
+  }
   const lines = normalize(source.originalText).split('\n');
   const blocks: {startLine: number; endLine: number; text: string}[] = [];
   let start = 0;

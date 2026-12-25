@@ -1,35 +1,76 @@
 import {spawnSync} from 'node:child_process';
-import {existsSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {existsSync,mkdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
+import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {canonical} from './runtime.ts';
 import type {Json} from './runtime.ts';
 import type {Brief} from './production-plan.ts';
 import {list,object,readInput,requireValid,sha256,string} from '../skills/s01/input.ts';
+import {narrationExcerpts} from '../skills/s06/narration.ts';
+import {decodeWav,encodeWav} from '../skills/s06/dsp.ts';
 import {castVoicePlan,technicalSpeechQa} from '../skills/s06/voice-engine.ts';
 
 export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,Json>){
   const scope=object(scopeValue,'Approved production scope'),settings=object(scope.earlyVoice,'Early voice policy');
   requireValid(scope.voice==='REQUIRED'&&brief.reference.format==='SPP-1.0','Early voice requires a narrated SPP');
-  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames'].includes(k)),
+  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds'].includes(k)),
     'Invalid early voice policy');
+  if(settings.durationRangeSeconds!==undefined){
+    const range=list(settings.durationRangeSeconds,'Approved duration range');
+    requireValid(range.length===2&&range.every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0)&&Number(range[0])<=Number(range[1]),'Invalid approved duration range');
+  }
   const tail=settings.tailFrames;
-  requireValid(typeof settings.pace==='number'&&Number.isFinite(settings.pace)&&typeof settings.locale==='string'&&
-    typeof settings.speakerId==='string'&&settings.speakerId.trim(),'Early voice casting must be explicit');
   requireValid(typeof tail==='number'&&Number.isSafeInteger(tail)&&tail>=0&&tail<=90,'Invalid approved reading tail');
   const sceneKeys=list(settings.sceneKeys,'Approved scene order');
   const excerpts=list(scope.spoken,'Approved spoken excerpts');
-  requireValid(sceneKeys.length===excerpts.length&&new Set(sceneKeys).size===sceneKeys.length&&sceneKeys.length>0,'Voice and scene coverage differ');
-  const segments=excerpts.map((value,index)=>{
+  requireValid(sceneKeys.length===excerpts.length&&sceneKeys.length>0,'Voice and scene coverage differ');
+  const casting=settings.casting===undefined?excerpts.map(()=>settings):list(settings.casting,'Approved per-segment casting');
+  requireValid(casting.length===excerpts.length,'Voice casting coverage differs from spoken excerpts');
+  const seenScenes=new Set<string>();
+  let priorScene:string|undefined;
+  for(const key of sceneKeys){
+    const scene=string(key,'Scene key');
+    requireValid(scene===priorScene||!seenScenes.has(scene),'Voice scene order must be contiguous');
+    seenScenes.add(scene);priorScene=scene;
+  }
+  const segmentIds=new Set<string>();
+  const segments=excerpts.flatMap<Record<string,Json>>((value,index)=>{
     const line=object(value,'Scoped narration');
-    const matches=list(script.segments,'Verified S01 segments').map(x=>object(x,'Script segment')).filter(x=>x.text===line.source);
+    const voice=object(casting[index],'Approved voice casting');
+    requireValid(typeof voice.pace==='number'&&Number.isFinite(voice.pace)&&typeof voice.locale==='string'&&
+      typeof voice.speakerId==='string'&&voice.speakerId.trim(),'Early voice casting must be explicit');
+    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans'].includes(k)),
+      'Unsupported per-segment casting field');
+    const matches=list(script.segments,'Verified S01 segments').map(x=>object(x,'Script segment')).filter(x=>x.text===line.source&&(line.segmentKey===undefined||x.key===line.segmentKey));
     requireValid(matches.length===1,'Scoped speech needs one exact verified source segment');
-    return {segmentId:matches[0].id,segmentRevision:matches[0].revision,sceneId:string(sceneKeys[index],'Scene key'),
-      speakerId:settings.speakerId,voicePreference:string(settings.voiceId,'Scoped voice ID'),language:settings.locale,
-      speakingPace:settings.pace,exactSpokenText:line.text};
+    const identity=string(matches[0].id,'Script segment ID');
+    requireValid(!segmentIds.has(identity),'Duplicate early voice source segment');segmentIds.add(identity);
+    const base={segmentId:matches[0].id,segmentRevision:matches[0].revision,sceneId:string(sceneKeys[index],'Scene key'),
+      speakerId:voice.speakerId,voicePreference:string(voice.voiceId,'Scoped voice ID'),language:voice.locale,
+      speakingPace:voice.pace,exactSpokenText:line.text,
+      ...(voice.pauseAfterMs===undefined?{}:{pauseAfterMs:voice.pauseAfterMs})};
+    if(voice.synthesisSpans===undefined)return [base];
+    const children=list(voice.synthesisSpans,'Approved synthesis spans');
+    requireValid(children.length>1,'Mixed speech needs multiple explicit spans');
+    return children.map((value,childIndex)=>{
+      const child=object(value,'Synthesis casting');
+      requireValid(Object.keys(child).every(k=>['start','end','voiceId','locale','pace','speakerId'].includes(k)), 'Unsupported synthesis casting field');
+      const start=child.start,end=child.end,text=string(line.text,'Spoken unit');
+      requireValid(typeof start==='number'&&typeof end==='number'&&Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&end>start&&end<=text.length,'Invalid synthesis span');
+      return {...base,speakerId:child.speakerId??base.speakerId,voicePreference:child.voiceId??base.voicePreference,
+        language:child.locale??base.language,speakingPace:child.pace??base.speakingPace,
+        exactSpokenText:text.slice(start,end),spokenSpan:{start,end},pauseAfterMs:childIndex===children.length-1?(base.pauseAfterMs??0):0};
+    });
   });
   const voicePlan={segments};
   const cast=castVoicePlan(voicePlan,script);
+  const sourceOrder=list(script.segments,'Script order').map(v=>string(object(v,'Segment').id,'Segment ID'));
+  for(const value of list(script.segments,'Verified script')){
+    const segment=object(value,'Verified segment');
+    requireValid(!narrationExcerpts(script,segment).length||segmentIds.has(string(segment.id,'Segment ID')),'Missing approved spoken source segment');
+  }
+  const actual=[...segmentIds].map(id=>sourceOrder.indexOf(id));
+  requireValid(actual.every((at,i)=>i===0||at>actual[i-1]),'Scoped speech is not in verified script order');
   return {voicePlan,cast,tail};
 }
 
@@ -40,7 +81,7 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
   const providerInputs=[...new Set(manifest)].map(p=>sha256(readInput(root,p)));
   const cli=fileURLToPath(new URL('../skills/s06/voice-cli.ts',import.meta.url));
   const packageInput={...brief.metadata,version:'SPP-1.0',canonicalScript:brief.script,voicePlan};
-  const key=sha256(canonical({packageInput,pin,providerInputs,runner:sha256(readFileSync(cli)),
+  const key=sha256(canonical({packageInput,pin,providerInputs,coordinator:sha256(readFileSync(fileURLToPath(import.meta.url))),runner:sha256(readFileSync(cli)),
     engine:sha256(readFileSync(fileURLToPath(new URL('../skills/s06/voice-engine.ts',import.meta.url))))}));
   const id='early-'+key.slice(0,32),pfr='voice/'+id+'/PFR-1.0.json';
   const ensureFile=(name:string,value:Json)=>{
@@ -62,7 +103,7 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
   let cursor=0;
   const rows=list(report.segments,'Measured speech segments');
   requireValid(rows.length===cast.length,'Early voice report coverage differs');
-  const segments=rows.map((row,index)=>{
+  const measuredRows=rows.map((row,index)=>{
     const measured=object(row,'Measured speech');
     requireValid(measured.status==='TECHNICALLY_VERIFIED'&&canonical(measured.segment)===canonical(cast[index]),'Early voice output differs from approved casting');
     const audio=object(measured.importAsset,'Verified WAV'),file=string(audio.file,'WAV file');
@@ -71,12 +112,62 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
     requireValid(sha256(wav)===audio.sha256,'Early voice WAV checksum mismatch');
     const qa=technicalSpeechQa(wav);
     requireValid(qa.technical==='PASS'&&qa.sampleRate===48000,'Early voice failed measured technical QA');
+    const provenance=object(measured.provenance,'Synthesis provider provenance');
+    requireValid(typeof provenance.providerPin==='string'&&/^[a-f\d]{64}$/u.test(provenance.providerPin)&&
+      typeof provenance.key==='string'&&file==='voice/cache/'+provenance.key+'/voice.wav','Invalid synthesis provider fingerprint');
+    return {cast:cast[index],audio,qa,wav,provenance};
+  });
+  const groups:typeof measuredRows[]=[];
+  for(const measured of measuredRows){
+    if(groups.at(-1)?.[0].cast.id===measured.cast.id)groups.at(-1)!.push(measured);
+    else groups.push([measured]);
+  }
+  const segments=groups.map((group,index)=>{
+    const first=group[0],last=group.at(-1)!;
+    const joined=group.length===1?null:joinSpeechWavs(group.map(v=>v.wav));
+    let audio=first.audio;
+    if(joined){
+      const digest=sha256(joined),file='voice/assembled/'+digest+'/voice.wav';
+      mkdirSync(dirname(resolve(root,file)),{recursive:true});
+      ensureFileBytes(root,file,joined);
+      audio={...audio,file,sha256:digest,source:'Exact approved multilingual synthesis spans; see child provenance'};
+    }
+    const qa=joined?technicalSpeechQa(joined):first.qa;
     const voiceFrames=Math.ceil(qa.sampleFrames/1600),startFrame=cursor;
-    cursor+=voiceFrames+tail;
-    return {segmentId:cast[index].id,sceneId:cast[index].sceneId,segmentRevision:voicePlan.segments[index].segmentRevision,
+    cursor+=voiceFrames+tail+Math.ceil(last.cast.pauseMs*30/1000);
+    return {segmentId:first.cast.id,sceneId:first.cast.sceneId,segmentRevision:voicePlan.segments.find(v=>v.segmentId===first.cast.id)!.segmentRevision,
+      synthesis:group.map(v=>({segment:v.cast,wav:v.audio,provenance:v.provenance,sampleFrames:v.qa.sampleFrames,durationMs:v.qa.seconds*1000})),
       wav:{...audio,id:'voice-'+(index+1)},sampleFrames:qa.sampleFrames,durationMs:Math.ceil(qa.sampleFrames/48),voiceFrames,
       range:{startFrame,endFrame:cursor},startMs:Math.ceil(startFrame*1000/30),endMs:Math.ceil(cursor*1000/30)};
   });
-  return {document:{segments,totalFrames:cursor,scope:'MEASURED_EARLY_VOICE'},pin:{id,revision:1,artifactSha256:sha256(bytes)},
+  const scenes=segments.reduce<{key:string;range:{startFrame:number;endFrame:number};startMs:number;endMs:number;segmentIndices:number[]}[]>((groups,segment,index)=>{
+    const previous=groups.at(-1);
+    if(previous?.key===segment.sceneId){
+      previous.range.endFrame=segment.range.endFrame;previous.endMs=segment.endMs;previous.segmentIndices.push(index);
+    }else groups.push({key:segment.sceneId,range:{...segment.range},startMs:segment.startMs,endMs:segment.endMs,segmentIndices:[index]});
+    return groups;
+  },[]);
+  const settings=object(object(scope,'Scope').earlyVoice,'Voice policy');
+  if(settings.durationRangeSeconds!==undefined){
+    const range=list(settings.durationRangeSeconds,'Approved duration range');
+    requireValid(cursor/30>=Number(range[0])&&cursor/30<=Number(range[1]),'Measured narration and reading windows exceed approved duration range');
+  }
+  return {document:{segments,scenes,totalFrames:cursor,scope:'MEASURED_EARLY_VOICE'},pin:{id,revision:1,artifactSha256:sha256(bytes)},
     reportFile:pfr,cacheHit:reused};
+}
+
+function ensureFileBytes(root:string,file:string,bytes:Buffer){
+  const path=resolve(root,file);
+  if(!existsSync(path))writeFileSync(path,bytes,{flag:'wx'});
+  requireValid(realpathSync(path)===path&&readInput(root,file).equals(bytes),'Assembled speech snapshot mismatch');
+}
+
+export function joinSpeechWavs(children:Buffer[]){
+  requireValid(children.length>1,'Speech assembly requires multiple children');
+  const pcm=children.map(bytes=>{requireValid(technicalSpeechQa(bytes).technical==='PASS','Invalid synthesis child WAV');return decodeWav(bytes);});
+  const samples=new Float32Array(pcm.reduce((sum,p)=>sum+p.length,0));
+  let offset=0;for(const child of pcm){samples.set(child,offset);offset+=child.length;}
+  const bytes=encodeWav(samples);
+  samples.forEach((v,i)=>bytes.writeInt16LE(Math.round(v*32768),44+i*2));
+  return bytes;
 }

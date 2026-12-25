@@ -19,7 +19,7 @@ export type Component = keyof typeof components;
 export type Design = {background:string; foreground:string; accent?:string; scale:number; radius:number};
 export const defaultDesign:Design={background:'#152438',foreground:'#ffffff',scale:1,radius:18};
 export type Placement={x:number;y:number;width:number;height:number};
-export type Card = {kind:Component; design:Design; placement?:Placement; progress?:number; visual?:VisualMode; answerLine?:number};
+export type Card = {kind:Component; design:Design; placement?:Placement; open?:true; progress?:number; visual?:VisualMode; answerLine?:number};
 export const educationalRoles=['HEADLINE','BODY','SPEAKER','FORMULA','CORRECT','INCORRECT','OPTION'] as const;
 export function luminance(color:string) {
   const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255);

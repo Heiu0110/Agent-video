@@ -40,7 +40,7 @@ export function Typography({overlay}:{overlay:Overlay}) {
           const card=cue.component, design=card?.design??defaultDesign, animation=cue.motion;
           const treatment=card?.visual?visualModes[card.visual].treatment:undefined;
           const variant=card?components[card.kind]:undefined;
-          const accent=design.accent??variant?.accent??'#9ee9dc';
+          const accent=design.accent??(card?.open?design.foreground:variant?.accent)??'#9ee9dc';
           const family='AgentVideoPinned'+cue.font;
           const pad=style.padding, motion=card?Math.min(1,(frame-cue.startFrame)/8):1;
           const progress=card?.progress??0;
@@ -79,10 +79,12 @@ export function Typography({overlay}:{overlay:Overlay}) {
           const panelTop=treatment==='RAIL'?contentTop-pad:box.y;
           const panelHeight=treatment==='RAIL'?textHeight+2*pad:box.height;
           const signal=animation?sampleMotion(animation,frame,0,cue.lines.length):undefined;
-          ctx.fillStyle=design.background;
-          ctx.beginPath();
-          ctx.roundRect(box.x,panelTop,box.width,panelHeight,card?design.radius:0);
-          ctx.fill();
+          if(!card?.open){
+            ctx.fillStyle=design.background;
+            ctx.beginPath();
+            ctx.roundRect(box.x,panelTop,box.width,panelHeight,card?design.radius:0);
+            ctx.fill();
+          }
           if(variant){
             ctx.fillStyle=accent;
             const rail=variant.shape==='bubble'?pad:0;
@@ -107,7 +109,7 @@ export function Typography({overlay}:{overlay:Overlay}) {
             ctx.letterSpacing=row.spacing+'px';
             const answerVisible=card?.answerLine===row.index&&animation!==undefined&&frame>=animation.startFrame;
             ctx.fillStyle=row.highlighted||answerVisible||row.role==='SPEAKER'||row.role==='CORRECT'?accent:
-              row.role==='INCORRECT'?'#ffc2bf':design.foreground;
+              row.role==='INCORRECT'&&!card?.open?'#ffc2bf':design.foreground;
             ctx.textAlign='left';
             const m=ctx.measureText(row.text);
             const x=(style.align==='center'?box.x+(box.width-m.width)/2:box.x+pad)+(sampled?.x??0)*pad*.33;

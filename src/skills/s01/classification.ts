@@ -2,21 +2,22 @@ import {list,object,requireValid,sha256,string} from './input.ts';
 import type {Json} from '../../orchestrator/runtime.ts';
 import {normalizeSource} from './input.ts';
 
-export type SpokenSpan={source:string;text:string};
+export type SpokenSpan={source:string;text:string;segmentKey?:string};
 const technical=/^\s*(?:[-*]\s+)?(?:\*\*)?(?:#{1,6}\s+|\[|(?:visual|camera|action|on[- ]screen|title|caption|music|sound|sfx|setting|đạo diễn|hình ảnh|hành động|chữ trên màn hình|âm thanh)\s*[:：])/iu;
 const narrator=/^\s*(?:[-*]\s+)?(?:\*\*)?(?:narration|narrator|voice[- ]?over|lời dẫn|người dẫn)[:：](?:\*\*)?\s*(.+?)\s*$/iu;
 const speaker=/^\s*(?:[-*]\s+)?(?:\*\*)?([\p{L}][\p{L} .'-]{0,35})[:：](?:\*\*)?\s*["“](.+)["”]\s*$/u;
 const surroundingQuotes=/^["“](.+)["”]$/u;
 
-export function classifyCanonical(script:string,voice:'REQUIRED'|'SILENT'|'UNSPECIFIED',approvedSpoken:readonly SpokenSpan[]=[]){
+export function classifyCanonical(script:string,voice:'REQUIRED'|'SILENT'|'UNSPECIFIED',approvedSpoken:readonly SpokenSpan[]=[],segmentBoundaries?:number[]){
   const digest=sha256(script);
-  const blocks=normalizeSource({key:'canonical',format:'text',locator:'canonical',sha256:digest,originalText:script,segmentKeys:null});
+  const blocks=normalizeSource({key:'canonical',format:'text',locator:'canonical',sha256:digest,originalText:script,segmentKeys:null,
+    ...(segmentBoundaries===undefined?{}:{segmentBoundaries})});
   requireValid(voice!=='SILENT'||!approvedSpoken.length,'Silent plan cannot specify spoken excerpts');
   const annotations:Json[]=[];
   const issues:Json[]=[];
   const keys=new Set<string>();
   for(const span of approvedSpoken){
-    const matches=blocks.filter(b=>b.text===span.source);
+    const matches=blocks.filter(b=>b.text===span.source&&(span.segmentKey===undefined||b.key===span.segmentKey));
     requireValid(matches.length===1&&span.text.trim()===span.text&&span.text.length>0&&span.source.includes(span.text)&&
       !span.source.split('\n').some(line=>line.includes(span.text)&&technical.test(line)),'Approved narration must bind one exact source span outside technical directions');
     requireValid(!keys.has(matches[0].key),'Multiple approved narration excerpts in one source block require clarification');
