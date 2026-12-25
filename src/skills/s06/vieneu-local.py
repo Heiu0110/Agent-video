@@ -5,6 +5,7 @@ import os
 import sys
 from importlib.metadata import distribution, version
 from pathlib import Path
+import platform
 
 
 def sha(path):
@@ -14,6 +15,33 @@ def sha(path):
 
 root, output = map(lambda value: Path(value).resolve(), sys.argv[1:3])
 request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+runtime_pin = request.get("runtimeManifestSha256")
+if runtime_pin is not None:
+    runtime_file = root / "runtime-manifest.json"
+    if sha(runtime_file) != runtime_pin:
+        raise ValueError("Runtime identity mismatch")
+    runtime = json.loads(runtime_file.read_text(encoding="utf-8"))
+    if runtime["modelCodecSha256"] != request["providerPin"]:
+        raise ValueError("Runtime model manifest binding mismatch")
+    if runtime["python"] != platform.python_version() or runtime["machine"] != platform.machine():
+        raise ValueError("Unexpected runtime Python identity")
+    if sha(root / "requirements.lock") != runtime["lockSha256"]:
+        raise ValueError("Runtime wheel lock mismatch")
+    codec_ref = root / "offline-hf/hub/models--OpenMOSS-Team--MOSS-Audio-Tokenizer-Nano-ONNX/refs/main"
+    if codec_ref.read_text(encoding="ascii").strip() != runtime["codecRevision"]:
+        raise ValueError("Offline codec reference does not match the runtime pin")
+    for package, pinned_version in runtime["packages"].items():
+        if version(package) != pinned_version:
+            raise ValueError("Runtime dependency version mismatch: " + package)
+    g2p = distribution("sea-g2p")
+    native_files = {
+        entry.name: sha(Path(g2p.locate_file(entry)))
+        for entry in g2p.files or ()
+        if entry.name.startswith("sea_g2p_rs") and entry.suffix == ".pyd"
+    }
+    expected_native = {entry["file"]: entry["sha256"] for entry in runtime["nativeG2p"]}
+    if not expected_native or native_files != expected_native:
+        raise ValueError("Native G2P binary checksum mismatch")
 manifest = root / "model-codec-checksums.json"
 if sha(manifest) != request["providerPin"]:
     raise ValueError("Provider manifest digest mismatch")

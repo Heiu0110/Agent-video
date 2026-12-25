@@ -13,7 +13,7 @@ import {castVoicePlan,technicalSpeechQa} from '../skills/s06/voice-engine.ts';
 export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,Json>){
   const scope=object(scopeValue,'Approved production scope'),settings=object(scope.earlyVoice,'Early voice policy');
   requireValid(scope.voice==='REQUIRED'&&brief.reference.format==='SPP-1.0','Early voice requires a narrated SPP');
-  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish'].includes(k)),
+  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish','vieneuRuntime'].includes(k)),
     'Invalid early voice policy');
   if(settings.durationRangeSeconds!==undefined){
     const range=list(settings.durationRangeSeconds,'Approved duration range');
@@ -62,7 +62,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
         exactSpokenText:text.slice(start,end),spokenSpan:{start,end},pauseAfterMs:childIndex===children.length-1?(base.pauseAfterMs??0):0};
     });
   });
-  const voicePlan={segments,...(settings.reuseEnglish===undefined?{}:{reuseEnglish:settings.reuseEnglish})};
+  const voicePlan={segments,...(settings.vieneuRuntime===undefined?{}:{vieneuRuntime:settings.vieneuRuntime}),...(settings.reuseEnglish===undefined?{}:{reuseEnglish:settings.reuseEnglish})};
   const cast=castVoicePlan(voicePlan,script);
   const sourceOrder=list(script.segments,'Script order').map(v=>string(object(v,'Segment').id,'Segment ID'));
   for(const value of list(script.segments,'Verified script')){
@@ -78,7 +78,14 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
   const {voicePlan,cast,tail}=earlyVoicePlan(brief,scope,script);
   const root=resolve('output');
   const manifest=cast.map(s=>s.voice.provider==='kokoro'?'voice/kokoro/runtime-lock.json':'r09.2-b02/voice-casting/model-codec-checksums.json');
-  const providerInputs=[...new Set(manifest)].map(p=>sha256(readInput(root,p)));
+  const runtime=voicePlan.vieneuRuntime===undefined?null:object(voicePlan.vieneuRuntime,'Pinned VieNeu runtime');
+  const providerInputs=[...new Set(manifest)].map(p=>{
+    if(!runtime||!p.startsWith('r09.2-b02/'))return sha256(readInput(root,p));
+    requireValid(runtime.root==='runtime/voice/vieneu','Unexpected VieNeu runtime root');
+    const manifestBytes=readInput(resolve('.'),String(runtime.root)+'/runtime-manifest.json');
+    requireValid(sha256(manifestBytes)===runtime.manifestSha256,'VieNeu runtime manifest checksum mismatch');
+    return sha256(manifestBytes);
+  });
   const cli=fileURLToPath(new URL('../skills/s06/voice-cli.ts',import.meta.url));
   const packageInput={...brief.metadata,version:'SPP-1.0',canonicalScript:brief.script,voicePlan};
   const key=sha256(canonical({packageInput,pin,providerInputs,coordinator:sha256(readFileSync(fileURLToPath(import.meta.url))),runner:sha256(readFileSync(cli)),

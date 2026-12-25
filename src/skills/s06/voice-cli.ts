@@ -46,6 +46,16 @@ function main(){
   }
   const segments=castVoicePlan(brief.metadata.voicePlan,approved);
   const voicePlan=object(brief.metadata.voicePlan,'Voice plan');
+  const runtime=voicePlan.vieneuRuntime===undefined?null:object(voicePlan.vieneuRuntime,'Pinned VieNeu runtime');
+  if(runtime){
+    requireValid(runtime.root==='runtime/voice/vieneu'&&Object.keys(runtime).length===4,'Unexpected VieNeu runtime shape');
+    requireValid(sha256(readFileSync(bridge))===runtime.adapterSha256,'VieNeu adapter checksum mismatch');
+    for(const [file,digest] of [['runtime-manifest.json',runtime.manifestSha256],['model-codec-checksums.json',runtime.modelCodecSha256]]){
+      requireValid(sha256(readInput(resolve('.'),String(runtime.root)+'/'+file))===digest,'VieNeu runtime pin mismatch: '+file);
+    }
+  }
+  const activeModelRoot=runtime?resolve(String(runtime.root)):modelRoot;
+  const activePython=runtime?join(activeModelRoot,'.venv/Scripts/python.exe'):python;
   const reuse=voicePlan.reuseEnglish===undefined?null:(()=>{
     requireValid(approved&&!sample,'English reuse requires a verified current source');
     const ref=object(voicePlan.reuseEnglish,'Prior voice report pin');
@@ -75,8 +85,8 @@ function main(){
     requireValid(typeof take==='number'&&Number.isSafeInteger(take)&&take>=0,'Invalid segment take');
     const provider=english?registry.kokoro:registry.vieneu;
     const adapter=english?kokoroBridge:bridge;
-    const modelPin=english?sha256(readFileSync(kokoroLock)):providerPin;
-    const enginePin=sha256(canonical({providerPin:modelPin,bridge:sha256(readFileSync(adapter)),provider}));
+    const modelPin=english?sha256(readFileSync(kokoroLock)):runtime?String(runtime.modelCodecSha256):providerPin;
+    const enginePin=sha256(canonical({providerPin:modelPin,...(!english&&runtime?{runtime}:{}),bridge:sha256(readFileSync(adapter)),provider}));
     const prior=reuse&&english?(()=>{
       const current=reuse.current.get(segment.id);
       requireValid(current,'Current reused segment is missing');
@@ -108,15 +118,15 @@ function main(){
       }else if(existsSync(cache)){
         cacheHit=true;
       }else{
-        const interpreter=english?join(kokoroRoot,'.venv/Scripts/python.exe'):python;
+        const interpreter=english?join(kokoroRoot,'.venv/Scripts/python.exe'):activePython;
         requireValid(existsSync(interpreter),'Pinned offline voice environment is missing');
         mkdirSync(cacheRoot,{recursive:true});
         const tmp=mkdtempSync(join(cacheRoot,'take-'));
         try{
           const candidate=join(tmp,'voice.wav');
           const raw=english?join(tmp,'native.wav'):candidate;
-          const run=spawnSync(interpreter,[adapter,english?kokoroRoot:modelRoot,raw],{input:JSON.stringify({text:segment.text,preset:segment.voice.preset,
-            pace:segment.pace,language:segment.language.toLowerCase(),providerPin:modelPin}),encoding:'utf8',timeout:180_000,windowsHide:true});
+          const run=spawnSync(interpreter,[adapter,english?kokoroRoot:activeModelRoot,raw],{input:JSON.stringify({text:segment.text,preset:segment.voice.preset,
+            pace:segment.pace,language:segment.language.toLowerCase(),providerPin:modelPin,...(!english&&runtime?{runtimeManifestSha256:runtime.manifestSha256}:{})}),encoding:'utf8',timeout:180_000,windowsHide:true});
           requireValid(run.status===0,run.error?.message||run.stderr.slice(-1800)||'Local voice generation failed');
           if(english)tool('ffmpeg',['-v','error','-xerror','-i',raw,'-ar','48000','-ac','2','-c:a','pcm_s16le',candidate]);
           const bytes=readFileSync(candidate);requireValid(technicalSpeechQa(bytes).technical==='PASS','Generated speech failed technical QA');

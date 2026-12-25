@@ -12,3 +12,4 @@ credentials/
 secrets/
 *.pem
 *.key
+/runtime/voice/vieneu/
