@@ -41,3 +41,15 @@ npm.cmd run orchestrator:fixture
 Báo mode, lệnh đã chạy, exit code, trạng thái từng bước hoặc nhóm bước, lý do `BLOCKED` hoặc `FAILED` và đường dẫn checkpoint do CLI trả về. Nếu run có S07, đọc kết quả S07 trước khi diễn giải. `VERIFIED` trong mô phỏng xác nhận đầu ra fixture qua cổng kỹ thuật. Kết quả S07 fixture ghi `render: NOT_RUN`, `visualReview: NOT_RUN` và `productionReady: false`. Chỉ xác nhận production-ready khi QA receipt thực thi thật khớp artifact và đáp ứng các kiểm tra bắt buộc.
 
 Chỉ gọi API trả phí, publish video hoặc commit/push khi người dùng đã cho phép thao tác cụ thể. Giữ media, cache và checkpoint ở vùng cục bộ được Git bỏ qua.
+
+## Creative visual review · R11.2
+
+Across production profiles, use the [creative design workflow](../../../docs/creative-visual-design.md). S02 authors the Creative Brief, S03 pins and applies it in the Visual Design Plan, and S04 pins the plan and authors motion by purpose and timing. Keep both reports and native recipes together.
+
+Before presenting the Creative Review Package, render representative frames and open the rendered images. Record a specific observation, impact, owner and decision for each reviewed frame or region. Check typography and composition at mobile size. Default to one targeted refinement and verify the affected region on a new frame. If visual access is missing, record NOT_RUN and describe the blocker. Keep internal critique distinct from technical QA and human approval. Pin evidence in optional SPP sourceNotes metadata and verify hashes before treating it as review evidence. Preserve DIRECTOR approval and final human playback requirements.
+
+## Visual self-critique and production intake · R11.3
+
+Apply the [creative design workflow](../../../docs/creative-visual-design.md) through S05. Judge artistic finish, audience appeal, clarity and professional presentation from viewed frames or a short playback excerpt when motion is material. Record the exact frame or timecode, issue, viewer impact and responsible Skill. Keep these observations separate from technical QA and human acceptance. Preserve DIRECTOR delegation, approvals, cache and resume behavior.
+
+For Vietnamese casting, prefer the available approved Ngọc Huyền (VN_F02) preset when it fits the role. Use Kokoro for English with voice and accent selected for the character and script. Preserve approved voice pins and reuse valid assets. Keep existing mixed-language speaker ownership and report pronunciation evidence at its actual level.
