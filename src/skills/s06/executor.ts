@@ -327,7 +327,7 @@ export function createS06(input:Input,root:string,runId:string):Step{
     return verifyCoverageSignals(requiredCoverage(input,plan,authorizedCues),plan,result.timings,evidence.master,evidence.stems,result.isolatedSignals);
   };
   const upgraded=compatibilityProbe||!!soundDesign||plan.cues.some(c=>c.role==='VOICE');
-  return {key:'S06',skillId:'S06',mode:'EXECUTION',kind:'AudioCaptionBundle',version:upgraded?'s06-v1.2':'s06-v1.1',schemaVersions:[1],dependencies:[],
+  return {key:'S06',skillId:'S06',mode:'EXECUTION',kind:'AudioCaptionBundle',version:upgraded?'s06-v1.2.1':'s06-v1.1.1',schemaVersions:[1],dependencies:[],
     retrySafe:true,input:{plan,timelineRef:pins.timelineRef,scriptRef:pins.scriptRef,storyboardRef:pins.storyboardRef,
       motionRef:pins.motionRef,previous:pins.previous,state:pins.state,approval:pins.approval,audioIntent:pins.audioIntent,
       feedbackRound:input.plan.feedbackRound??null,previewSha256:preview.sha256,reuseMedia:input.reuseMedia,

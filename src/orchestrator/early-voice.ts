@@ -13,7 +13,7 @@ import {castVoicePlan,technicalSpeechQa} from '../skills/s06/voice-engine.ts';
 export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,Json>){
   const scope=object(scopeValue,'Approved production scope'),settings=object(scope.earlyVoice,'Early voice policy');
   requireValid(scope.voice==='REQUIRED'&&brief.reference.format==='SPP-1.0','Early voice requires a narrated SPP');
-  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish','vieneuRuntime'].includes(k)),
+  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish','revisionVoiceReport','vieneuRuntime'].includes(k)),
     'Invalid early voice policy');
   if(settings.durationRangeSeconds!==undefined){
     const range=list(settings.durationRangeSeconds,'Approved duration range');
@@ -39,7 +39,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
     const voice=object(casting[index],'Approved voice casting');
     requireValid(typeof voice.pace==='number'&&Number.isFinite(voice.pace)&&typeof voice.locale==='string'&&
       typeof voice.speakerId==='string'&&voice.speakerId.trim(),'Early voice casting must be explicit');
-    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans'].includes(k)),
+    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans','reviewedWav'].includes(k)),
       'Unsupported per-segment casting field');
     const matches=list(script.segments,'Verified S01 segments').map(x=>object(x,'Script segment')).filter(x=>x.text===line.source&&(line.segmentKey===undefined||x.key===line.segmentKey));
     requireValid(matches.length===1,'Scoped speech needs one exact verified source segment');
@@ -49,7 +49,8 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
       speakerId:voice.speakerId,voicePreference:string(voice.voiceId,'Scoped voice ID'),language:voice.locale,
       speakingPace:voice.pace,exactSpokenText:line.text,
       ...(voice.pauseAfterMs===undefined?{}:{pauseAfterMs:voice.pauseAfterMs})};
-    if(voice.synthesisSpans===undefined)return [base];
+    if(voice.synthesisSpans===undefined)return [{...base,...(voice.reviewedWav===undefined?{}:{reviewedWav:voice.reviewedWav})}];
+    requireValid(voice.reviewedWav===undefined,'Reviewed WAV must cover one complete spoken unit');
     const children=list(voice.synthesisSpans,'Approved synthesis spans');
     requireValid(children.length>1,'Mixed speech needs multiple explicit spans');
     return children.map((value,childIndex)=>{
@@ -62,7 +63,9 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
         exactSpokenText:text.slice(start,end),spokenSpan:{start,end},pauseAfterMs:childIndex===children.length-1?(base.pauseAfterMs??0):0};
     });
   });
-  const voicePlan={segments,...(settings.vieneuRuntime===undefined?{}:{vieneuRuntime:settings.vieneuRuntime}),...(settings.reuseEnglish===undefined?{}:{reuseEnglish:settings.reuseEnglish})};
+  const voicePlan={segments,...(settings.vieneuRuntime===undefined?{}:{vieneuRuntime:settings.vieneuRuntime}),
+    ...(settings.reuseEnglish===undefined?{}:{reuseEnglish:settings.reuseEnglish}),
+    ...(settings.revisionVoiceReport===undefined?{}:{revisionVoiceReport:settings.revisionVoiceReport})};
   const cast=castVoicePlan(voicePlan,script);
   const sourceOrder=list(script.segments,'Script order').map(v=>string(object(v,'Segment').id,'Segment ID'));
   for(const value of list(script.segments,'Verified script')){
@@ -117,6 +120,9 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
     requireValid(/^voice\/cache\/[a-f\d]{64}\/voice\.wav$/u.test(file),'Unexpected WAV cache locator');
     const wav=readInput(root,file);
     requireValid(sha256(wav)===audio.sha256,'Early voice WAV checksum mismatch');
+    const approvedWav=cast[index].reviewedWav;
+    requireValid(!approvedWav||audio.sha256===approvedWav.sha256&&sha256(readInput(root,approvedWav.file))===approvedWav.sha256,
+      'Early voice differs from the approved pronunciation audition');
     const qa=technicalSpeechQa(wav);
     requireValid(qa.technical==='PASS'&&qa.sampleRate===48000,'Early voice failed measured technical QA');
     const provenance=object(measured.provenance,'Synthesis provider provenance');

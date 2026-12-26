@@ -6,7 +6,7 @@ import {adaptScript, capabilityProfile} from '../../orchestrator/production-inpu
 import {canonical} from '../../orchestrator/runtime.ts';
 import {object, readInput, requireValid, sha256, string} from '../s01/input.ts';
 import {loadPinnedArtifact} from '../s02/input.ts';
-import {castVoicePlan, deliveryProfiles, technicalSpeechQa, voiceCacheKey, voices} from './voice-engine.ts';
+import {castVoicePlan, deliveryProfiles, matchesPriorVoice, technicalSpeechQa, voiceCacheKey, voices} from './voice-engine.ts';
 import {tool} from './media.ts';
 
 const providerPin='aa49a51c1761914c26618f3ff46655881a38a4926584981530357397ec221d4e';
@@ -56,9 +56,10 @@ function main(){
   }
   const activeModelRoot=runtime?resolve(String(runtime.root)):modelRoot;
   const activePython=runtime?join(activeModelRoot,'.venv/Scripts/python.exe'):python;
-  const reuse=voicePlan.reuseEnglish===undefined?null:(()=>{
-    requireValid(approved&&!sample,'English reuse requires a verified current source');
-    const ref=object(voicePlan.reuseEnglish,'Prior voice report pin');
+  const revisionReuse=voicePlan.revisionVoiceReport!==undefined;
+  const loadReuse=(reusePin:typeof voicePlan.reuseEnglish)=>reusePin===undefined?null:(()=>{
+    requireValid(approved&&!sample,'Voice reuse requires a verified current source');
+    const ref=object(reusePin,'Prior voice report pin');
     const bytes=readInput(resolve('output'),string(ref.file,'Prior voice report'));
     requireValid(sha256(bytes)===ref.sha256,'Prior voice report checksum mismatch');
     const report=JSON.parse(bytes.toString('utf8'));
@@ -67,18 +68,27 @@ function main(){
     const validation=object(old.validation,'Prior semantic validation');
     requireValid(validation.semantic==='REVIEW_RECORDED'&&validation.reviewFingerprint===report.sourcePin.reviewFingerprint,
       'Prior voice source lacks approval');
-    const index=(value:unknown)=>new Map((value as Record<string,unknown>[]).map(row=>[row.id,row]));
+    const index=(value:unknown)=>new Map((value as Record<string,unknown>[]).map((row,ordinal)=>[row.id,{...row,ordinal}]));
+    if(revisionReuse)requireValid(Array.isArray(old.segments)&&Array.isArray(approved.segments)&&
+      old.segments.length===approved.segments.length,'Revision voice reuse requires matching source block counts');
     return {report,old:index(old.segments),current:index(approved.segments)};
   })();
+  const previousRevision=loadReuse(voicePlan.revisionVoiceReport);
+  const englishOrigin=loadReuse(voicePlan.reuseEnglish);
   const dir=resolve('output/voice',runId);
   const results=segments.map(segment=>{
     if(brief.status!=='READY')return {segment,status:'BLOCKED',reason:'SPP capability preflight did not pass'};
     const english=segment.voice.provider==='kokoro';
+    const reuse=english?(englishOrigin??previousRevision):previousRevision;
     if(english&&!existsSync(kokoroLock))return {segment,status:'BLOCKED',reason:'Kokoro runtime lock is missing'};
     if((!english&&segment.pace!==1)||segment.direction.tone!=='neutral'||segment.direction.emotion!=='neutral'){
       return {segment,status:'BLOCKED',reason:'Preset prosody required; VieNeu supports natural pace only'};
     }
-    if(command==='plan'&&!(reuse&&english))return {segment,status:'PLANNED'};
+    const wantsReuse=reuse&&(revisionReuse||english)&&!segment.reviewedWav;
+    const reviewed=segment.reviewedWav?readInput(resolve('output'),segment.reviewedWav.file):null;
+    if(reviewed)requireValid(sha256(reviewed)===segment.reviewedWav!.sha256&&technicalSpeechQa(reviewed).technical==='PASS',
+      'Reviewed WAV checksum or technical QA mismatch');
+    if(command==='plan'&&!wantsReuse)return {segment,status:reviewed?'REVIEWED_WAV_PIN_VERIFIED':'PLANNED'};
     const takeValue=object(brief.metadata.voicePlan,'Voice plan').takes;
     const takes=takeValue===undefined?{}:object(takeValue,'Segment takes');
     const take=Object.hasOwn(takes,segment.id)?takes[segment.id]:0;
@@ -87,24 +97,18 @@ function main(){
     const adapter=english?kokoroBridge:bridge;
     const modelPin=english?sha256(readFileSync(kokoroLock)):runtime?String(runtime.modelCodecSha256):providerPin;
     const enginePin=sha256(canonical({providerPin:modelPin,...(!english&&runtime?{runtime}:{}),bridge:sha256(readFileSync(adapter)),provider}));
-    const prior=reuse&&english?(()=>{
+    const prior=wantsReuse?(()=>{
       const current=reuse.current.get(segment.id);
       requireValid(current,'Current reused segment is missing');
-      const matches=reuse.report.segments.filter((row: {segment:typeof segment})=>{
-        const old=reuse.old.get(row.segment.id);
-        if(!old||old.key!==current.key||old.revision!==current.revision||old.text!==current.text||
-           canonical(old.sourceRef as never)!==canonical(current.sourceRef as never))return false;
-        const {id:_oldId,pauseMs:_oldPause,...priorCast}=row.segment;
-        const {id:_newId,pauseMs:_newPause,...currentCast}=segment;
-        return canonical(priorCast)===canonical(currentCast);
-      });
-      requireValid(matches.length===1,'No exact verified English WAV for source segment '+segment.id);
+      const matches=reuse.report.segments.filter((row: {segment:typeof segment})=>
+        matchesPriorVoice(reuse.old.get(row.segment.id),current,row.segment,segment,revisionReuse));
+      requireValid(matches.length===1,'No exact verified WAV for source segment '+segment.id);
       const row=matches[0];
       requireValid(row.status==='TECHNICALLY_VERIFIED'&&row.take===take&&row.provenance.providerPin===modelPin&&
-        row.provenance.key===voiceCacheKey(row.segment,enginePin,take),'Prior English synthesis identity mismatch');
+        row.provenance.key===voiceCacheKey(row.segment,enginePin,take),'Prior synthesis identity mismatch');
       const file='voice/cache/'+row.provenance.key+'/voice.wav';
       requireValid(row.importAsset.file===file&&sha256(readInput(resolve('output'),file))===row.importAsset.sha256,
-        'Prior English WAV checksum mismatch');
+        'Prior WAV checksum mismatch');
       return row;
     })():null;
     const key=prior?.provenance.key??voiceCacheKey(segment,enginePin,take);
@@ -124,13 +128,16 @@ function main(){
         const tmp=mkdtempSync(join(cacheRoot,'take-'));
         try{
           const candidate=join(tmp,'voice.wav');
-          const raw=english?join(tmp,'native.wav'):candidate;
-          const run=spawnSync(interpreter,[adapter,english?kokoroRoot:activeModelRoot,raw],{input:JSON.stringify({text:segment.text,preset:segment.voice.preset,
-            pace:segment.pace,language:segment.language.toLowerCase(),providerPin:modelPin,...(!english&&runtime?{runtimeManifestSha256:runtime.manifestSha256}:{})}),encoding:'utf8',timeout:180_000,windowsHide:true});
-          requireValid(run.status===0,run.error?.message||run.stderr.slice(-1800)||'Local voice generation failed');
-          if(english)tool('ffmpeg',['-v','error','-xerror','-i',raw,'-ar','48000','-ac','2','-c:a','pcm_s16le',candidate]);
+          if(reviewed)writeFileSync(candidate,reviewed,{flag:'wx'});
+          else {
+            const raw=english?join(tmp,'native.wav'):candidate;
+            const run=spawnSync(interpreter,[adapter,english?kokoroRoot:activeModelRoot,raw],{input:JSON.stringify({text:segment.text,preset:segment.voice.preset,
+              pace:segment.pace,language:segment.language.toLowerCase(),providerPin:modelPin,...(!english&&runtime?{runtimeManifestSha256:runtime.manifestSha256}:{})}),encoding:'utf8',timeout:180_000,windowsHide:true});
+            requireValid(run.status===0,run.error?.message||run.stderr.slice(-1800)||'Local voice generation failed');
+            if(english)tool('ffmpeg',['-v','error','-xerror','-i',raw,'-ar','48000','-ac','2','-c:a','pcm_s16le',candidate]);
+          }
           const bytes=readFileSync(candidate);requireValid(technicalSpeechQa(bytes).technical==='PASS','Generated speech failed technical QA');
-          const metrics=english?JSON.parse(readFileSync(join(tmp,'native.json'),'utf8')):undefined;
+          const metrics=english&&!reviewed?JSON.parse(readFileSync(join(tmp,'native.json'),'utf8')):undefined;
           writeFileSync(join(tmp,'receipt.json'),JSON.stringify({key,sha256:sha256(bytes),metrics}),{flag:'wx'});
           try{renameSync(tmp,cache);}catch(error){
             if(!existsSync(cache))throw error;
@@ -141,6 +148,7 @@ function main(){
       const bytes=readFileSync(wav),qa=technicalSpeechQa(bytes);
       const cached=JSON.parse(readFileSync(receipt,'utf8'));
       requireValid(cached.key===key&&sha256(bytes)===cached.sha256,'Voice cache checksum mismatch');
+      requireValid(!reviewed||reviewed.equals(bytes),'Reviewed WAV cache differs from the approved file');
       requireValid(qa.technical==='PASS','Cached speech failed technical QA');
       const digest=sha256(bytes);
       return {segment,status:'TECHNICALLY_VERIFIED',cacheHit,take,qa,inference:cached.metrics??null,

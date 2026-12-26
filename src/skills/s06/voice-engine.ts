@@ -83,7 +83,13 @@ export function castVoicePlan(value:Json, approved?:Doc){
     requireValid(typeof pace==='number'&&Number.isFinite(pace)&&pace>=.75&&pace<=1.25,'Invalid speaking pace');
     requireValid(typeof pauseMs==='number'&&Number.isSafeInteger(pauseMs)&&pauseMs>=0&&pauseMs<=15000,'Invalid pause');
     const direction={tone:string(entry.tone??'neutral','Tone'),emotion:string(entry.emotion??'neutral','Emotion')};
-    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(spokenSpan?{spokenSpan}:{})};
+    const reviewedWav=entry.reviewedWav===undefined?null:object(entry.reviewedWav,'Reviewed WAV');
+    if(reviewedWav)requireValid(approved&&!range&&Object.keys(reviewedWav).length===3&&
+      typeof reviewedWav.file==='string'&&reviewedWav.file.endsWith('.wav')&&
+      typeof reviewedWav.sha256==='string'&&/^[a-f0-9]{64}$/.test(reviewedWav.sha256)&&
+      typeof reviewedWav.evidence==='string'&&reviewedWav.evidence.trim(),'Reviewed WAV requires approved whole-unit narration and a file, digest and provenance');
+    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(spokenSpan?{spokenSpan}:{}),
+      ...(reviewedWav?{reviewedWav:{file:String(reviewedWav.file),sha256:String(reviewedWav.sha256),evidence:String(reviewedWav.evidence)}}:{})};
   });
   for(const source of spans.values()){
     let end=0;
@@ -98,6 +104,20 @@ export function castVoicePlan(value:Json, approved?:Doc){
 
 export function voiceCacheKey(segment:ReturnType<typeof castVoicePlan>[number], providerPin:string, take=0){
   return sha256(canonical({version:'voice-engine-v1',segment,providerPin,take}));
+}
+
+type VoiceSourceBlock = {text?:unknown; ordinal:number; key?:unknown; revision?:unknown; sourceRef?:unknown};
+type Casting = ReturnType<typeof castVoicePlan>[number];
+
+export function matchesPriorVoice(
+  previous:VoiceSourceBlock|undefined, current:VoiceSourceBlock, earlier:Casting, next:Casting, revisionReuse:boolean,
+){
+  if(!previous||previous.text!==current.text)return false;
+  if(revisionReuse ? previous.ordinal!==current.ordinal : previous.key!==current.key||
+    previous.revision!==current.revision||canonical(previous.sourceRef as Json)!==canonical(current.sourceRef as Json))return false;
+  const {id:_oldId,pauseMs:_oldPause,...priorCast}=earlier;
+  const {id:_newId,pauseMs:_newPause,...nextCast}=next;
+  return canonical(priorCast)===canonical(nextCast);
 }
 
 export function technicalSpeechQa(bytes:Buffer){

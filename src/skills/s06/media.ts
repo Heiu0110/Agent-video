@@ -61,7 +61,7 @@ function videoPackets(path:string){
 }
 export function muxPreview(video:string,master:string,output:string,frames:number,seconds:number){
   tool('ffmpeg',['-hide_banner','-v','error','-xerror','-n','-i',video,'-i',master,'-map','0:v:0','-map','1:a:0',
-    '-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',output]);
+    '-c:v','copy','-c:a','aac','-b:a','192k','-movie_timescale',String(rate),'-movflags','+faststart',output]);
   const before=videoPackets(video),after=videoPackets(output);
   requireValid(before.length===frames&&JSON.stringify(before)===JSON.stringify(after),'Mux video bytes or packet timing changed');
   const {stream}=audioStream(output);

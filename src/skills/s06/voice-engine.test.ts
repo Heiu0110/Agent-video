@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {castVoicePlan, technicalSpeechQa, voiceCacheKey} from './voice-engine.ts';
+import {castVoicePlan, matchesPriorVoice, technicalSpeechQa, voiceCacheKey} from './voice-engine.ts';
 import {encodeWav} from './dsp.ts';
 
 const segment={segmentId:'intro',segmentRevision:1,sceneId:'opening',speakerId:'teacher',
@@ -37,4 +37,27 @@ test('WAV technical validation detects invalid decode, silence and clipping',()=
   const qa=technicalSpeechQa(encodeWav(new Float32Array([.1,.1])));
   assert.equal(qa.technical,'PASS');
   assert.equal(qa.listening.pronunciation,'NOT_RUN');
+});
+
+test('revision voice reuse requires the same source slot, exact text and casting',()=>{
+  const earlier=castVoicePlan({segments:[segment]})[0];
+  const next={...earlier,id:'replacement-id'};
+  const old={text:segment.exactSpokenText,ordinal:5,key:'old',revision:1,sourceRef:{sha:'old'}};
+  const revised={...old,key:'new',sourceRef:{sha:'new'}};
+  assert.equal(matchesPriorVoice(old,revised,earlier,next,true),true);
+  assert.equal(matchesPriorVoice(old,revised,earlier,next,false),false);
+  assert.equal(matchesPriorVoice(old,{...revised,ordinal:6},earlier,next,true),false);
+  assert.equal(matchesPriorVoice(old,{...revised,text:'Changed.'},earlier,next,true),false);
+  assert.equal(matchesPriorVoice(old,revised,earlier,{...next,speakerId:'other'},true),false);
+});
+
+test('reviewed WAV keeps display text exact and pins cache identity',()=>{
+  const doc={segments:[{id:'intro',revision:1,text:'Narration: "Một dòng sông."'}]};
+  const reviewedWav={file:'review/voice.wav',sha256:'a'.repeat(64),evidence:'Preset pronunciation audition'};
+  const entry={...segment,reviewedWav};
+  assert.throws(()=>castVoicePlan({segments:[entry]}),/approved whole-unit/);
+  const [withWav]=castVoicePlan({segments:[entry]},doc);
+  const [synthesized]=castVoicePlan({segments:[segment]},doc);
+  assert.equal(withWav.text,synthesized.text);
+  assert.notEqual(voiceCacheKey(withWav,'pins'),voiceCacheKey(synthesized,'pins'));
 });
