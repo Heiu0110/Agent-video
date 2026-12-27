@@ -33,7 +33,7 @@ function executeDraft(step:Step){
 function reference(doc:Doc,kind:'Script'|'Storyboard'|'AssetManifest'|'MotionSpec',runId:string){
   const sha256=digest(doc);
   return {kind,runId,id:string(doc.id,'Draft ID'),revision:integer(doc.revision,'revision'),sha256,exportSha256:sha256,
-    reviewFingerprint:typeof doc.reviewFingerprint==='string'?doc.reviewFingerprint:sha256};
+    reviewFingerprint:string(doc.reviewFingerprint??object(doc.validation??{},'Draft validation').reviewFingerprint??sha256,'Draft review fingerprint')};
 }
 const integer=(value:Json,label:string)=>{
   requireValid(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,'Invalid preview '+label);
@@ -144,7 +144,10 @@ export function compileNativePreview(brief:Brief,scope:Json,templates:Doc,pkg:Pa
       segmentId:string(cue.segmentRef.id,'Caption ID'),segmentRevision:integer(cue.segmentRef.revision,'Caption revision'),text:cue.spoken!};
   }).sort((a,b)=>a.startFrame-b.startFrame);
   renderCaptions(captions,map.totalFrames,n,d);
-  sources['s06-final']=pinned({reviewContent:{captions}});
+  const captionProjection={reviewContent:{captions}};
+  // Preview uses the measured caption projection, without publishing an S06 FINAL artifact.
+  sources['s06-final']={document:captionProjection,pin:{id:'preview-caption-projection',revision:1,
+    artifactSha256:digest(captionProjection)}};
   const render=resolveRecipe('s07');
   checkCreativeRender(pkg,render,editDoc);
   const canvas=built.renderInput.canvas;
