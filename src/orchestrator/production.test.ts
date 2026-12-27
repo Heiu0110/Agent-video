@@ -16,6 +16,8 @@ import {taskFingerprint} from './production-routing.ts';
 import {creativeEventOrder,previewSelection} from './native-preview-input.ts';
 import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,nativePreviewRenderer} from './native-preview.ts';
 import {nativePreviewFixture} from './native-preview.fixture.ts';
+import {compareRegions,parityAnchors,structuralParity} from './creative-parity.ts';
+import type {Picture} from './creative-parity.ts';
 
 const text = 'The seed rolls downhill.';
 const brief = adaptScript('script.md', Buffer.from(text));
@@ -25,6 +27,44 @@ const spp = {
   capabilityRequirements: [], productionHandoff: {},
 };
 const asPackage = (data: unknown) => adaptScript('script.json', Buffer.from(JSON.stringify(data)));
+
+test('Creative parity finds asset, motion, semantic prop and formula regressions in all profiles',()=>{
+  const layer=(key:string)=>({key,asset:{sha256:key},variant:'base',parent:null,z:1,pivot:[.5,.5],
+    motionPivot:[.5,.5],placement:[0,0,1],reveal:'down',revealBand:[0,1280],track:[
+    {frame:0,easing:'hold',pose:[0,0,0,1,1,0,1]},{frame:20,easing:'hold',pose:[1,0,0,1,1,1,1]},
+  ]});
+  for(const profile of ['EDUCATION_MOTION','QUIZ_MOTION','ANIMATED_EXPLAINER_2D']){
+    const f=nativePreviewFixture(profile),pkg=nativeCreative(asPackage(f.spp),f.scope,'DIRECTOR')!;
+    const picture={motion:{canvas:{width:720,height:1280},fpsNumerator:30,fpsDenominator:1,shots:[
+      {key:f.shotKey,sceneRef:{key:'coin-scene'},camera:[],attachments:[],layers:[layer('waiter'),layer('menu'),layer('soup'),layer('coffee')]},
+    ]},timeline:{clips:[{shotKey:f.shotKey,source:{startFrame:0,endFrame:90},timeline:{startFrame:0,endFrame:90}}]},
+    typography:{fonts:[{sha256:'font'}],cues:[{id:'arrival',font:0,startFrame:43,endFrame:90,
+      lines:[{text:'Formula'}],component:{placement:{x:.1,y:.2,width:.8,height:.1}}}]}} as unknown as Picture;
+    assert.deepEqual(structuralParity(pkg,picture,picture,[f.shotKey]),[]);
+    const retimed=structuredClone(picture);
+    retimed.typography!.cues[0].startFrame+=3;
+    assert.deepEqual(structuralParity(pkg,picture,retimed,[f.shotKey]),[]);
+    const reveal=parityAnchors(pkg,picture,retimed,[f.shotKey]).find(a=>a.id==='arrival/reveal')!;
+    assert.deepEqual([reveal.preview,reveal.final],[43,46]);
+    const mutate=(edit:(p:Picture)=>void,expected:RegExp)=>{
+      const next=structuredClone(picture);edit(next);
+      assert.match(structuralParity(pkg,picture,next,[f.shotKey]).join('\n'),expected);
+    };
+    mutate(p=>p.motion.shots[0].layers.shift(),/Missing layer.*waiter/);
+    mutate(p=>p.motion.shots[0].layers[1].track.pop(),/motion or visibility changed.*menu/);
+    mutate(p=>{p.motion.shots[0].layers[2].track[0].pose[5]=1;},/visibility changed.*soup/);
+    mutate(p=>{p.typography!.cues[0].component!.placement!.height=.41;},/layout changed.*arrival-note/);
+    mutate(p=>p.typography!.cues.pop(),/Missing typography cue arrival-note/);
+  }
+});
+
+test('Creative parity tiles detect a localized visual loss despite a small global average',()=>{
+  const a=Buffer.alloc(96*170*3),b=Buffer.from(a);
+  for(let row=0;row<8;row++)b.fill(255,row*96*3,row*96*3+8*3);
+  const regions=compareRegions(a,b,[{id:'whole',x:0,y:0,w:96,h:170},{id:'cue',x:0,y:0,w:8,h:8}]);
+  assert(regions[0].meanRgbError<4);
+  assert.equal(regions[1].meanRgbError,255);
+});
 
 function nativeFixture(profile='EDUCATION_MOTION'){
   const manifest={version:'NATIVE-CREATIVE-1.0',revision:1,scriptSha256:sha256(text),timing:'MEASURED_BINDINGS',limitations:[],

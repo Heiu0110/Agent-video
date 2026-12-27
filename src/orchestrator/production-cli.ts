@@ -5,7 +5,7 @@ import {basename, join, posix, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadPinnedArtifact} from '../skills/s02/input.ts';
 import {mediaPath} from '../skills/s06/executor.ts';
-import {object, readInput, requireValid, sha256} from '../skills/s01/input.ts';
+import {list, object, readInput, requireValid, sha256, string} from '../skills/s01/input.ts';
 import {capabilityProfile, adaptScript} from './production-input.ts';
 import {dependencies, handoff, productionTasks, requestFor, taskIds} from './production-plan.ts';
 import type {TaskId} from './production-plan.ts';
@@ -27,6 +27,8 @@ import {checkCreativeHandoff,checkCreativeRender,nativeCreative} from './native-
 import {compileNativePreview,creativeEventOrder} from './native-preview-input.ts';
 import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,renderNativePreview} from './native-preview.ts';
 import {loadRenderRequest} from '../skills/s07/input.ts';
+import {readParityPreview,renderedParity,structuralParity} from './creative-parity.ts';
+import type {Picture} from './creative-parity.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
 type Journal = Partial<Record<TaskId, Entry>>;
@@ -178,6 +180,7 @@ function main() {
     let status: string = brief.status;
     let authority: ReturnType<typeof creativeAuthorization> = null;
     let creativeIssue: string | null = null;
+    let creativeParity:Record<string,Json>|undefined=nativePackage?{status:'NOT_EVALUATED'}:undefined;
     if (creative && brief.status === 'READY') {
       try {
         checkRequestFiles(templates);
@@ -328,11 +331,21 @@ function main() {
             requireValid(realpathSync(file) === file && canonical(JSON.parse(front(file))) === canonical(body), 'Request snapshot differs');
             return file;
           };
+          let parityInput:{preview:Picture;final:Picture}|undefined;
           if(id==='s07'&&nativePackage&&nativePreview){
             const input=loadRenderRequest(snapshot(request,''));
-            const motion=object(object(JSON.parse(input.props.toString('utf8')),'S07 picture props').motion,'S07 motion props');
+            const props=JSON.parse(input.props.toString('utf8')) as Picture;
             checkNativePreviewOrder(nativePreview.receipt,creativeEventOrder(nativePackage,input.typography?.overlay.cues??[],
-              motion.shots as unknown as Parameters<typeof creativeEventOrder>[2],input.map.clips));
+              props.motion.shots,input.map.clips));
+            const preview=readParityPreview(nativePreview);
+            const final={...props,timeline:input.map,typography:input.typography?.overlay};
+            const selected=list(object(nativePreview.receipt.selection,'Preview selection').shots,'Preview shot keys').map(key=>string(key,'Shot key'));
+            const issues=structuralParity(nativePackage,preview,final,selected);
+            if(issues.length){
+              creativeParity={status:'FAIL',structural:'FAIL',issues};
+              requireValid(false,issues.join('; '));
+            }
+            parityInput={preview,final};
           }
           const checkHandoff=(doc:Record<string,Json>)=>{
             checkCreativeHandoff(nativePackage,id,doc,request);
@@ -464,8 +477,17 @@ function main() {
           pins[id] = entry.pin;
           completed.push({id, pin: entry.pin, reused});
           qaResults.push({id, validation: doc.validation ?? doc.receipt});
+          if(id==='s07'&&nativePackage&&nativePreview&&parityInput){
+            creativeParity=renderedParity(nativePackage,nativePreview,parityInput.preview,parityInput.final,
+              string(entry.pin.file,'Final artifact'),string(doc.artifactSha256,'Final MP4 checksum'));
+            save('creative-parity.json',creativeParity);
+            requireValid(creativeParity.status==='PASS','Creative parity '+creativeParity.status+'; see creative-parity.json');
+          }
           status = id === 's07' ? 'REVIEW_CANDIDATE' : 'WAITING_INPUT';
         } catch (error) {
+          if(creativeParity?.status==='NOT_EVALUATED'&&id!=='s01'){
+            creativeParity={status:'BLOCKED',stage:id,reason:(error as Error).message};
+          }
           status = 'BLOCKED';
           engineeringIssues.push({task: id, gate: t.gate, issue: (error as Error).message});
           break;
@@ -491,7 +513,7 @@ function main() {
     for (const task of graph) if (task.dependencies.some(dep => affectedTasks.has(dep))) affectedTasks.add(task.id);
     const feedback = {version: 'PFR-1.0', script: brief.reference, capabilityProfileVersion: capabilityProfile.version,
       ...(nativePackage?{nativeCreativePackage:{revision:nativePackage.revision,checksum:nativePackage.checksum,
-        identityChecks:'RECIPE_AND_ARTIFACT_HANDOFF',renderedParity:'NOT_RUN'}}:{}),
+        identityChecks:'RECIPE_AND_ARTIFACT_HANDOFF',renderedParity:creativeParity?.status??'NOT_EVALUATED'},creativeParity}:{}),
       ...(creative ? {productionPolicy: policy, creativeApproval: authority, creativeIssue,
         creativeReviewFingerprint: creative.fingerprint, delegatedDecisions: decisions,
         humanPlayback: status === 'REVIEW_CANDIDATE' ? 'PENDING' : 'NOT_RUN'} : {}),
