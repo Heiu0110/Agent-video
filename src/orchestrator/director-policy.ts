@@ -4,6 +4,8 @@ import type {Json} from './runtime.ts';
 import type {Brief, TaskId} from './production-plan.ts';
 import {productionTasks} from './production-plan.ts';
 import {classifyCanonical} from '../skills/s01/classification.ts';
+import {nativeCreative} from './native-creative.ts';
+import type {loadNativePreview} from './native-preview.ts';
 
 export const directorVersion = 'DIRECTOR-1.0';
 
@@ -51,7 +53,9 @@ export function scopedTemplates(brief:Brief,scopeValue:Json,submitted:Record<str
   return templates;
 }
 
-export function creativePackage(runId: string, brief: Brief, templates: Record<string, Json>, preferences: Json = {},scope?:Json) {
+export function creativePackage(runId: string, brief: Brief, templates: Record<string, Json>, preferences: Json = {},scope?:Json,
+  preview?:ReturnType<typeof loadNativePreview>) {
+  const nativeCreativePackage=nativeCreative(brief,scope,'DIRECTOR');
   for (const [id, value] of Object.entries(templates)) {
     const task = object(value, 'Director task ' + id);
     requireValid(task.approval == null && task.humanReview == null &&
@@ -60,6 +64,9 @@ export function creativePackage(runId: string, brief: Brief, templates: Record<s
     'Director task must not supply a native approval: ' + id);
   }
   const content = {policy: scope===undefined?directorVersion:'DIRECTOR-1.1', runId, canonicalScript: brief.script, metadata: brief.metadata,
+    ...(nativeCreativePackage?{nativeCreativePackage}:{}),
+    ...(preview?{nativePreview:{file:preview.file,sha256:preview.sha256,renderer:preview.receipt.renderer,
+      selection:preview.receipt.selection,mp4Sha256:preview.receipt.mp4Sha256}}:{}),
     ...(scope===undefined?{tasks:templates}:{scope,semanticPolicy:'s01-source-classification-1'}),
     preferences, derivedLifecycle: ['s05-freeze from exact DRAFT plus measured alignment', 's06-final from exact PROVISIONAL plan and FROZEN timeline'],
     authority: scope===undefined?'DELEGATE_EXACT_TASKS':'DELEGATE_BOUNDED_RECIPES'};
@@ -72,6 +79,8 @@ export function creativeAuthorization(expected: ReturnType<typeof creativePackag
   requireValid(approval.decision === 'APPROVE_AND_DELEGATE' && approval.fingerprint === expected.fingerprint &&
     typeof approval.reviewer === 'string' && approval.reviewer.trim().length > 0,
   'Creative package changed or human delegation is missing');
+  requireValid(!expected.content.nativeCreativePackage||expected.content.nativePreview,
+    'Native creative authorization requires a rendered preview receipt');
   return {kind: 'HUMAN_CREATIVE_APPROVAL', reviewer: approval.reviewer.trim(), fingerprint: expected.fingerprint};
 }
 

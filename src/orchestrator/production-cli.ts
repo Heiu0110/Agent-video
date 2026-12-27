@@ -23,6 +23,10 @@ import {soundDesignPreview} from '../skills/s06/sound-design.ts';
 import {requiredCoverage} from '../skills/s06/coverage.ts';
 import {productionProfilePlan} from './production-profiles.ts';
 import {measureEarlyVoice} from './early-voice.ts';
+import {checkCreativeHandoff,checkCreativeRender,nativeCreative} from './native-creative.ts';
+import {compileNativePreview,creativeEventOrder} from './native-preview-input.ts';
+import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,renderNativePreview} from './native-preview.ts';
+import {loadRenderRequest} from '../skills/s07/input.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
 type Journal = Partial<Record<TaskId, Entry>>;
@@ -87,13 +91,16 @@ function main() {
   const policyArg = args.find(a => a.startsWith('--policy='));
   const preferenceArg=args.find(a=>a.startsWith('--preferences='));
   const scopeArg=args.find(a=>a.startsWith('--scope='));
-  const [command, runId, source, requests, authorizationFile, ...extra] = args.filter(a => a !== policyArg && a !== preferenceArg && a!==scopeArg);
+  const receiptArg=args.find(a=>a.startsWith('--preview-receipt='));
+  const shotsArg=args.find(a=>a.startsWith('--preview-shots='));
+  const [command, runId, source, requests, authorizationFile, ...extra] =
+    args.filter(a=>![policyArg,preferenceArg,scopeArg,receiptArg,shotsArg].includes(a));
   if (command === 'profile' && !runId) {
     console.log(encode(capabilityProfile).trimEnd());
     return;
   }
-  requireValid((command === 'plan' || command === 'run') && runId && /^[a-z0-9][a-z0-9-]{0,47}$/.test(runId) &&
-    source && !extra.length, 'Usage: production:run -- (plan|run) <run-id> <script.txt|.md|.json> [requests.json], or profile');
+  requireValid((command === 'plan' || command === 'run'||command==='preview') && runId && /^[a-z0-9][a-z0-9-]{0,47}$/.test(runId) &&
+    source && !extra.length, 'Usage: production:run -- (plan|run|preview) <run-id> <script.txt|.md|.json> [requests.json], or profile');
   const brief = adaptScript(basename(source), readFileSync(source));
   const submitted = requests ? object(JSON.parse(front(requests)), 'Engineering requests') : {};
   const scope=scopeArg?JSON.parse(front(scopeArg.slice('--scope='.length))) as Json:undefined;
@@ -107,11 +114,27 @@ function main() {
   requireValid(scope===undefined||policy==='DIRECTOR','Scoped delegation requires DIRECTOR');
   const preferences=preferenceArg ? JSON.parse(front(preferenceArg.slice('--preferences='.length))) as Json : {};
   const proposal={...scriptProposal(brief,templates,preferences),productionProfiles:productionProfilePlan(brief.script,brief.metadata)};
-  const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates, preferences,scope) : null;
+  const nativePackage=nativeCreative(brief,scope,policy);
+  requireValid(!receiptArg||nativePackage&&command!=='preview','Preview receipt requires a native package plan or run');
+  requireValid(!shotsArg||command==='preview','Preview shots are only accepted by the preview command');
+  if(command==='preview'){
+    requireValid(nativePackage&&scope&&shotsArg&&!authorizationFile&&brief.status==='READY','Native preview requires a ready bounded package and shot selection');
+    checkRequestFiles(templates);
+    const compiled=compileNativePreview(brief,scope,templates,nativePackage,shotsArg.slice('--preview-shots='.length).split(','));
+    const preview=renderNativePreview(runId,nativePackage,compiled);
+    const {file,sha256:checksum,receipt}=preview;
+    console.log(encode({nativePreview:{file,sha256:checksum,cacheHit:preview.cacheHit},
+      creativeReviewPackage:creativePackage(runId,brief,templates,preferences,scope,{file,sha256:checksum,receipt}),
+      productionReady:false}).trimEnd());
+    return;
+  }
+  const nativePreview=receiptArg&&nativePackage?loadNativePreview(runId,nativePackage,receiptArg.slice('--preview-receipt='.length)):undefined;
+  const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates, preferences,scope,nativePreview) : null;
   const plan = {policy, reference: brief.reference, metadata: brief.metadata,
     requirements: brief.assessments, preflight: brief.status, tasks: graph,
     proposal,
     educationalGraphics:{mapped:education.mapped,suggestions:education.suggestions},
+    ...(nativePackage?{nativePreviewStatus:nativePreview?'RENDERED':'REQUIRED_BEFORE_AUTHORIZATION'}:{}),
     ...(creative ? {creativeReviewPackage: creative} : {})};
   if (command === 'plan') {
     console.log(encode(plan).trimEnd());
@@ -295,24 +318,37 @@ function main() {
             }
           }
           checkRequestFiles(request);
+          if(nativePackage&&id==='s07')checkCreativeRender(nativePackage,request,
+            verifyPin('s05-freeze',object(pins['s05-freeze'],'Frozen timeline pin')));
           const fingerprint = taskFingerprint(id,request,pins,policy);
+          const snapshot = (body: Json, suffix: string) => {
+            const identity=scope===undefined?fingerprint:sha256(canonical({fingerprint,body}));
+            const file = resolve('output', 'r101-' + runId + '-' + id + '-' + identity + suffix + '.json');
+            if (!existsSync(file)) writeFileSync(file, encode(body), {flag: 'wx'});
+            requireValid(realpathSync(file) === file && canonical(JSON.parse(front(file))) === canonical(body), 'Request snapshot differs');
+            return file;
+          };
+          if(id==='s07'&&nativePackage&&nativePreview){
+            const input=loadRenderRequest(snapshot(request,''));
+            const motion=object(object(JSON.parse(input.props.toString('utf8')),'S07 picture props').motion,'S07 motion props');
+            checkNativePreviewOrder(nativePreview.receipt,creativeEventOrder(nativePackage,input.typography?.overlay.cues??[],
+              motion.shots as unknown as Parameters<typeof creativeEventOrder>[2],input.map.clips));
+          }
+          const checkHandoff=(doc:Record<string,Json>)=>{
+            checkCreativeHandoff(nativePackage,id,doc,request);
+            if(id==='s03'&&nativePreview)checkNativePreviewAssets(nativePreview.receipt,doc);
+          };
           let entry = journal[id];
           let doc: Record<string, Json>;
           const reused = entry?.fingerprint === fingerprint;
           if (reused && entry) {
             doc = verifyPin(id, entry.pin);
+            checkHandoff(doc);
             if (authority && id !== 's07') {
               decisions.push(delegatedDecision(id, authority, entry.pin.reviewFingerprint, entry.pin, true));
             }
           } else {
             const cli = fileURLToPath(new URL('../skills/' + t.skill.toLowerCase() + '/cli.ts', import.meta.url));
-            const snapshot = (body: Json, suffix: string) => {
-              const identity=scope===undefined?fingerprint:sha256(canonical({fingerprint,body}));
-              const file = resolve('output', 'r101-' + runId + '-' + id + '-' + identity + suffix + '.json');
-              if (!existsSync(file)) writeFileSync(file, encode(body), {flag: 'wx'});
-              requireValid(realpathSync(file) === file && canonical(JSON.parse(front(file))) === canonical(body), 'Request snapshot differs');
-              return file;
-            };
             let native = request;
             if (id === 's01' && object(request.analysis ?? {}, 'S01 analysis').approval == null) {
               const requestPath = snapshot(request, '');
@@ -400,6 +436,7 @@ function main() {
               const v = object(result.doc.validation, 'Native technical validation');
               requireValid(v.technical === 'PASS' && (id !== 's04' && id !== 's05-draft' || v.previewTechnical === 'PASS'),
                 'Director requires verified technical preview before delegated decision');
+              checkHandoff(result.doc);
               const decision = delegatedDecision(id, authority, result.pin.reviewFingerprint, result.pin);
               decisions.push(decision);
               const previous = id === 's02' || id === 's03' || id === 's04'
@@ -411,6 +448,7 @@ function main() {
               requireValid(result.pin.reviewFingerprint === decision.fingerprint, 'Native review content changed during approval');
             }
             doc = result.doc;
+            checkHandoff(doc);
             entry = {fingerprint, pin: result.pin, ...(authority ? {requestFile: result.requestFile,requestSha256:result.requestSha256} : {})};
           }
           requireValid(entry, 'Missing verified task entry');
@@ -452,6 +490,8 @@ function main() {
     const affectedTasks = new Set(engineeringIssues.map(i => i.task));
     for (const task of graph) if (task.dependencies.some(dep => affectedTasks.has(dep))) affectedTasks.add(task.id);
     const feedback = {version: 'PFR-1.0', script: brief.reference, capabilityProfileVersion: capabilityProfile.version,
+      ...(nativePackage?{nativeCreativePackage:{revision:nativePackage.revision,checksum:nativePackage.checksum,
+        identityChecks:'RECIPE_AND_ARTIFACT_HANDOFF',renderedParity:'NOT_RUN'}}:{}),
       ...(creative ? {productionPolicy: policy, creativeApproval: authority, creativeIssue,
         creativeReviewFingerprint: creative.fingerprint, delegatedDecisions: decisions,
         humanPlayback: status === 'REVIEW_CANDIDATE' ? 'PENDING' : 'NOT_RUN'} : {}),

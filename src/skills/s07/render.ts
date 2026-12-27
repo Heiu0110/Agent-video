@@ -8,7 +8,9 @@ import {tool} from '../s06/media.ts';
 import type {loadRenderRequest} from './input.ts';
 
 type Input=ReturnType<typeof loadRenderRequest>;
-const entry='src/skills/s05/preview-entry.tsx', composition='EditorialPreview';
+export const productionPictureEntry='src/skills/s05/preview-entry.tsx', productionPictureComposition='EditorialPreview';
+export const productionPictureFlags=['--codec=h264','--pixel-format=yuv420p','--muted','--log=warn','--concurrency=2'] as const;
+const entry=productionPictureEntry, composition=productionPictureComposition;
 const cli='node_modules/@remotion/cli/remotion-cli.js';
 const encoder='s07-render-v2';
 
@@ -28,10 +30,14 @@ export function directory(path:string){
   requireValid(realpathSync(path)===resolve(path),'Redirected S07 output directory');
   return path;
 }
-function cacheKey(input:Input,env:Environment,legacy:boolean){
+export function pictureSourcePaths(typography:boolean){
   const sources=[entry,'src/skills/s05/engine.ts','src/skills/s04/MotionPreview.tsx','src/skills/s04/engine.ts','package-lock.json'];
-  if(input.typography)sources.push('src/typography/layout.ts','src/typography/Typography.tsx','src/typography/education.ts',
+  if(typography)sources.push('src/typography/layout.ts','src/typography/Typography.tsx','src/typography/education.ts',
     'src/skills/s04/educational-motion.ts','src/typography/visual-direction.ts');
+  return sources;
+}
+function cacheKey(input:Input,env:Environment,legacy:boolean){
+  const sources=pictureSourcePaths(!!input.typography);
   const {aacBitrateKbps:_bitrate,...oldProfile}=input.profile;
   return sha256(canonical({version:legacy?'s07-render-v1':encoder,environment:env,profile:legacy?oldProfile:input.profile,props:input.pins.renderPropsSha256,
     master:input.pins.media.find(m=>m.name==='master-mix.wav')!.sha256,
@@ -112,7 +118,7 @@ export function renderPicture(input:Input,env:Environment,root:string,key:string
     writeFileSync(props,input.props,{flag:'wx'});
     const renderProps=input.typography?join(temp,'typography-props.json'):props;
     if(composedProps)writeFileSync(renderProps,composedProps,{flag:'wx'});
-    const flags=['--codec=h264','--pixel-format=yuv420p','--muted','--log=warn','--concurrency=2'];
+    const flags=productionPictureFlags;
     const commands=previous?[...previous.record.commands]:[observe(process.execPath,
       [cli,'render',entry,composition,picture,'--props='+renderProps,...flags],
       ['node',cli,'render',entry,composition,'<picture.mp4>',composedProps?'--props=<pinned typography props>':'--props=<pinned props>',...flags],12*60*1000)];

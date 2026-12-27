@@ -9,6 +9,13 @@ import {adaptScript, capabilityProfile} from './production-input.ts';
 import {dependencies, handoff, requestFor, taskIds} from './production-plan.ts';
 import {creativeAuthorization, creativePackage, delegatedDecision, selectPolicy} from './director-policy.ts';
 import {sha256} from '../skills/s01/input.ts';
+import {nativeCreative,checkCreativeHandoff,checkCreativeRender} from './native-creative.ts';
+import {canonical} from './runtime.ts';
+import type {Json} from './runtime.ts';
+import {taskFingerprint} from './production-routing.ts';
+import {creativeEventOrder,previewSelection} from './native-preview-input.ts';
+import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,nativePreviewRenderer} from './native-preview.ts';
+import {nativePreviewFixture} from './native-preview.fixture.ts';
 
 const text = 'The seed rolls downhill.';
 const brief = adaptScript('script.md', Buffer.from(text));
@@ -18,6 +25,155 @@ const spp = {
   capabilityRequirements: [], productionHandoff: {},
 };
 const asPackage = (data: unknown) => adaptScript('script.json', Buffer.from(JSON.stringify(data)));
+
+function nativeFixture(profile='EDUCATION_MOTION'){
+  const manifest={version:'NATIVE-CREATIVE-1.0',revision:1,scriptSha256:sha256(text),timing:'MEASURED_BINDINGS',limitations:[],
+    components:[
+      {id:'guide',kind:'CHARACTER',owner:'s03',shot:'opening',key:'guide-layer',variant:'base',dependencies:[]},
+      {id:'gesture',kind:'MOTION',owner:'s04',shot:'opening',key:'guide-layer',dependencies:['guide']},
+      {id:'label',kind:'LAYOUT',owner:'s07',shot:'opening',key:'intro',dependencies:['gesture']},
+    ]};
+  const input={...spp,productionBrief:{productionProfile:profile},sceneProductionDirection:{concept:'Illustrated opening'},
+    sourceNotes:{nativeCreativePackage:manifest}};
+  const track=[
+    {frame:0,pose:[0,0,0,1,1,1,1],easing:'linear'},
+    {frame:12,pose:[0,12,0,1,1,1,1],easing:'hold'},
+  ];
+  const start={$bind:{producer:'early-voice',type:'frame',path:['document','segments','0','range','startFrame']}};
+  const scope={version:'DIRECTOR-SCOPE-1.0',voice:'REQUIRED',spoken:[],earlyVoice:{fps:30},recipes:{
+    s02:{plan:{scenes:[{key:'intro',shots:[{key:'opening',assetKeys:['character']}]}]}},
+    s03:{design:{layers:[{key:'guide-layer',requirementKey:'character',variants:[{key:'base',shapes:[]}]}],
+      states:[{key:'opening-state',shotKey:'opening',uses:[{layer:'guide-layer',variant:'base'}]}]}},
+    s04:{plan:{shots:[{shotKey:'opening',layers:[{layer:'guide-layer',track}]}]}},
+    's05-draft':{edit:{clips:[{shotKey:'opening'}]}},
+    's06-provisional':{plan:{}},
+    s07:{typography:{direction:{cues:[{id:'intro',startFrame:start,endFrame:30,component:{placement:{x:.1,y:.1,width:.8,height:.1}}}]}}},
+  }};
+  return {manifest,input,scope,track};
+}
+
+test('Native creative scope pins unchanged script and supports the three production profiles',()=>{
+  for(const profile of ['EDUCATION_MOTION','QUIZ_MOTION','ANIMATED_EXPLAINER_2D']){
+    const f=nativeFixture(profile), input=asPackage(f.input);
+    const built=creativePackage('native-fixture',input,{}, {}, f.scope);
+    assert.equal(built.content.canonicalScript,text);
+    assert.equal(built.content.nativeCreativePackage?.profile,profile);
+    assert.deepEqual(built.content.nativeCreativePackage?.timingBindings,['/s07/typography/direction/cues/0/startFrame']);
+    assert.equal(built.fingerprint,sha256(canonical(built.content)));
+    assert.throws(()=>nativeCreative(asPackage({...f.input,canonicalScript:text+' Changed.'}),f.scope,'DIRECTOR'),/Script digest mismatch/);
+  }
+});
+
+test('Native creative scope blocks missing assets, motion and mismatched dependencies',()=>{
+  const asset=nativeFixture();
+  asset.scope.recipes.s03.design.layers=[];
+  assert.throws(()=>nativeCreative(asPackage(asset.input),asset.scope,'DIRECTOR'),/asset layer/);
+  const motion=nativeFixture();
+  motion.scope.recipes.s04.plan.shots[0].layers=[];
+  assert.throws(()=>nativeCreative(asPackage(motion.input),motion.scope,'DIRECTOR'),/authored motion/);
+  const dep=nativeFixture();
+  dep.manifest.components[1].dependencies=['unknown'];
+  assert.throws(()=>nativeCreative(asPackage(dep.input),dep.scope,'DIRECTOR'),/dependency shot mismatch/);
+  const variant=nativeFixture();
+  variant.scope.recipes.s03.design.states[0].uses[0].variant='other';
+  assert.throws(()=>nativeCreative(asPackage(variant.input),variant.scope,'DIRECTOR'),/variant mismatch/);
+  const fixed=nativeFixture();
+  fixed.manifest.timing='FIXED';
+  assert.throws(()=>nativeCreative(asPackage(fixed.input),fixed.scope,'DIRECTOR'),/forbids Early Voice/);
+  const misplaced=nativeFixture();
+  Object.assign(misplaced.scope.recipes.s02.plan.scenes[0],{
+    title:misplaced.scope.recipes.s07.typography.direction.cues[0].startFrame,
+  });
+  assert.throws(()=>nativeCreative(asPackage(misplaced.input),misplaced.scope,'DIRECTOR'),/non-timing field/);
+});
+
+test('Native creative handoff checks placement, actual motion and resolving within the frozen shot',()=>{
+  const f=nativeFixture(), pkg=nativeCreative(asPackage(f.input),f.scope,'DIRECTOR');
+  assert(pkg);
+  const state={shotRef:{key:'opening'},layers:[{layerId:'guide-pin',variant:'base'}]};
+  const asset={states:[state],layers:[{key:'guide-layer',id:'guide-pin'}]};
+  checkCreativeHandoff(pkg,'s03',asset,{});
+  assert.throws(()=>checkCreativeHandoff(pkg,'s03',{...asset,states:[{...state,layers:[]}]},{}),/layer lost/);
+  const motion={reviewContent:{plan:{shots:[{key:'opening',layers:[{key:'guide-layer',variant:'base',track:f.track}]}]}}};
+  checkCreativeHandoff(pkg,'s04',motion,f.scope.recipes.s04);
+  assert.throws(()=>checkCreativeHandoff(pkg,'s04',JSON.parse(JSON.stringify(motion).replaceAll('"hold"','"linear"')),f.scope.recipes.s04),/motion dependency lost/);
+  const render=(startFrame:number,endFrame:number)=>({typography:{direction:{cues:[{id:'intro',startFrame,endFrame}]}}});
+  const timeline={reviewContent:{edit:{map:{clips:[{shotKey:'opening',timeline:{startFrame:0,endFrame:60}}]}}}};
+  checkCreativeHandoff(pkg,'s05-freeze',timeline,{});
+  checkCreativeRender(pkg,render(10,30),timeline);
+  checkCreativeRender(pkg,render(20,40),timeline);
+  assert.throws(()=>checkCreativeRender(pkg,render(55,70),timeline),/outside its approved shot/);
+  assert.equal(nativeCreative(asPackage(f.input),f.scope,'DIRECTOR')?.checksum,pkg.checksum);
+});
+
+test('Native creative pin invalidation leaves existing task cache keys dependency-scoped',()=>{
+  const f=nativeFixture(), input=asPackage(f.input);
+  const initial=creativePackage('native-fixture',input,{}, {},f.scope);
+  const pins={'s06-final':{revision:1,exportSha256:'a'}} as Record<string,Json>;
+  const render=f.scope.recipes.s07;
+  const reused=taskFingerprint('s07',render,pins,'DIRECTOR');
+  assert.equal(taskFingerprint('s07',structuredClone(render),structuredClone(pins),'DIRECTOR'),reused);
+  f.scope.recipes.s07.typography.direction.cues[0].component.placement.x=.12;
+  const next=creativePackage('native-fixture',input,{}, {},f.scope);
+  assert.notEqual(next.fingerprint,initial.fingerprint);
+  assert.notEqual(next.content.nativeCreativePackage?.recipeSha256,initial.content.nativeCreativePackage?.recipeSha256);
+  assert.notEqual(taskFingerprint('s07',render,pins,'DIRECTOR'),reused);
+  assert.notEqual(taskFingerprint('s07',render,{'s06-final':{revision:2,exportSha256:'b'}},'DIRECTOR'),reused);
+  assert.throws(()=>creativeAuthorization(next,{decision:'APPROVE_AND_DELEGATE',reviewer:'fixture',fingerprint:initial.fingerprint}),/package changed/);
+});
+
+test('Native preview approval binds run, recipe, renderer, scope and evidence even on resume',t=>{
+  const fixture=nativePreviewFixture(), input=asPackage(fixture.spp);
+  const pkg=nativeCreative(input,fixture.scope,'DIRECTOR')!;
+  const run='native-review-fixture',renderer=nativePreviewRenderer();
+  const selection=previewSelection(pkg,[{shotKey:fixture.shotKey,source:{startFrame:0,endFrame:90},
+    timeline:{startFrame:0,endFrame:90}}],[fixture.shotKey]);
+  assert.throws(()=>previewSelection(pkg,[],[fixture.shotKey]),/cover selected native shots/);
+  const eventOrder=[['coin-slide/1'],['arrival-note']];
+  const assetInventory=[{path:'vectors/coin.svg',sha256:sha256('fixture vector')}];
+  const key=sha256(canonical({version:'NATIVE-PREVIEW-1.0',runId:run,packageChecksum:pkg.checksum,renderer,
+    selection,order:eventOrder,assets:assetInventory}));
+  const root=mkdtempSync(join(tmpdir(),'native-preview-contract-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const locator='native-creative-preview/'+key+'/receipt.json';
+  const folder=join(root,'native-creative-preview',key);
+  mkdirSync(folder,{recursive:true});
+  // Synthetic bytes exercise receipt integrity only. The native render proof is separate.
+  const props='fixture props',mp4='fixture media',propsSha256=sha256(props),mp4Sha256=sha256(mp4);
+  const receipt={version:'NATIVE-PREVIEW-1.0',runId:run,packageChecksum:pkg.checksum,recipeSha256:pkg.recipeSha256,
+    revision:pkg.revision,renderer,selection,eventOrder,assetInventory,propsSha256,mp4Sha256,
+    qa:{probe:'PASS',decode:'PASS',mp4Sha256,renderInputSha256:propsSha256}};
+  writeFileSync(join(folder,'receipt.json'),JSON.stringify(receipt));
+  writeFileSync(join(folder,'render-props.json'),props);
+  writeFileSync(join(folder,'preview.mp4'),mp4);
+  const preview=loadNativePreview(run,pkg,locator,root);
+  const bound=creativePackage(run,input,{}, {},fixture.scope,preview);
+  const approval={decision:'APPROVE_AND_DELEGATE',reviewer:'fixture',fingerprint:bound.fingerprint};
+  assert.equal(creativeAuthorization(bound,approval)?.fingerprint,bound.fingerprint);
+  const bare=creativePackage(run,input,{}, {},fixture.scope);
+  assert.throws(()=>creativeAuthorization(bare,{...approval,fingerprint:bare.fingerprint}),/rendered preview receipt/);
+  assert.throws(()=>loadNativePreview('other-run',pkg,locator,root),/different package or run/);
+  const changed=nativePreviewFixture();
+  changed.scope.recipes.s07.typography.direction.cues[0].startFrame++;
+  assert.throws(()=>loadNativePreview(run,nativeCreative(asPackage(changed.spp),changed.scope,'DIRECTOR')!,locator,root),/different package/);
+  checkNativePreviewAssets(preview.receipt,{reviewContent:{files:assetInventory}});
+  assert.throws(()=>checkNativePreviewAssets(preview.receipt,{reviewContent:{files:[]}}),/asset bytes differ/);
+  writeFileSync(join(folder,'receipt.json'),JSON.stringify({...receipt,renderer:{...renderer,composition:'IndependentDemo'}}));
+  assert.throws(()=>loadNativePreview(run,pkg,locator,root),/renderer changed/);
+  writeFileSync(join(folder,'receipt.json'),JSON.stringify(receipt));
+  writeFileSync(join(folder,'preview.mp4'),'modified after cached review');
+  assert.throws(()=>loadNativePreview(run,pkg,locator,root),/preview.mp4 checksum mismatch/);
+});
+
+test('Native preview event order permits retiming but rejects an early reveal',()=>{
+  const f=nativePreviewFixture(),pkg=nativeCreative(asPackage(f.spp),f.scope,'DIRECTOR')!;
+  const order=(offset:number,reveal:number)=>creativeEventOrder(pkg,[{id:'arrival',startFrame:offset+reveal}],
+    [{key:f.shotKey,layers:[{key:'coin',track:f.scope.recipes.s04.plan.shots[0].layers[0].track}]}],
+    [{shotKey:f.shotKey,source:{startFrame:0,endFrame:90},timeline:{startFrame:offset,endFrame:offset+90}}]);
+  const receipt={eventOrder:order(0,43)};
+  checkNativePreviewOrder(receipt,order(20,48));
+  assert.throws(()=>checkNativePreviewOrder(receipt,order(20,38)),/reveal ordering changed/);
+});
 
 test('Director uses native S01 validation after explicit consent and reuses its approved artifact', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'agent-director-test-'));
