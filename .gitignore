@@ -13,3 +13,4 @@ secrets/
 *.pem
 *.key
 /runtime/voice/vieneu/
+/runtime/voice/custom-voices/

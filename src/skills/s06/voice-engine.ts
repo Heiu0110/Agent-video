@@ -5,6 +5,8 @@ import {narrationExcerpts} from './narration.ts';
 import type {Doc} from './input.ts';
 import type {Json} from '../../orchestrator/runtime.ts';
 
+import {customVoices} from './custom-voice.ts';
+
 export const voices = [
   {id:'VN_F01', preset:'Ngọc Linh', language:'vi-VN', provider:'vieneu', casting:'B02_APPROVED'},
   {id:'VN_M01', preset:'Xuân Vĩnh', language:'vi-VN', provider:'vieneu', casting:'B02_APPROVED'},
@@ -13,6 +15,7 @@ export const voices = [
   {id:'EN_GB_F01', preset:'bf_emma', language:'en-GB', provider:'kokoro', casting:'CANDIDATE'},
   {id:'EN_GB_M01', preset:'bm_george', language:'en-GB', provider:'kokoro', casting:'CANDIDATE'},
   {id:'VN_F02', preset:'Ngọc Huyền', language:'vi-VN', provider:'vieneu', casting:'B03_V2_APPROVED'},
+  ...customVoices,
 ] as const;
 
 export const deliveryProfiles = {
@@ -30,6 +33,7 @@ export function castVoicePlan(value:Json, approved?:Doc){
   const plan=object(value,'SPP voicePlan');
   const assigned=new Map<string,typeof voices[number]>();
   const ids=new Set<string>();
+  const customOwners=new Map<string,string>();
   const spans=new Map<string,{text:string;ranges:{start:number;end:number}[]}>();
   let previousId:string|undefined;
   const rows=list(plan.segments,'Voice segments');
@@ -63,7 +67,7 @@ export function castVoicePlan(value:Json, approved?:Doc){
     const requestedLocale=string(entry.language??plan.language??selected?.language??'en','Language').toLowerCase();
     const locale=requestedLocale==='en'&&selected?.language.startsWith('en-')?selected.language.toLowerCase():requestedLocale;
     const language=({'en':'en-US','en-us':'en-US','en-gb':'en-GB','vi':'vi-VN','vi-vn':'vi-VN'} as Record<string,string>)[locale];
-    requireValid(['vi-VN','en-US','en-GB'].includes(language)&&entry.codeSwitch!==true,
+    requireValid(['vi-VN','en-US','en-GB'].includes(language)&&(entry.codeSwitch!==true||selected?.provider==='omnivoice'),
       'Use separate approved monolingual segments or imported narration for mixed speech');
     requireValid(!language.startsWith('en-')||!/[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/iu.test(text),
       'Possible language mismatch; confirm approved segment language');
@@ -71,14 +75,23 @@ export function castVoicePlan(value:Json, approved?:Doc){
     const existing=assigned.get(key);
     requireValid(entry.voicePreference==null||selected?.language===language,'Voice preference does not match language');
     requireValid(!existing||!selected||existing.id===selected.id,'Conflicting casting for speaker and language');
-    const candidates=voices.filter(v=>v.language===language);
+    const candidates=voices.filter(v=>v.language===language&&v.provider!=='omnivoice');
     const used=new Set([...assigned.values()].map(v=>v.id));
     const voice=existing??selected??candidates.find(v=>!used.has(v.id))??candidates[0];
+    if(voice.provider==='omnivoice'){
+      requireValid(plan.usage==='NONCOMMERCIAL','Custom voice requires an explicit NONCOMMERCIAL usage scope');
+      requireValid(!range,'Custom speaker requires a complete bilingual turn');
+      requireValid([...assigned.entries()].every(([k,v])=>JSON.parse(k)[0]!==speakerId||v.id===voice.id),
+        'Custom speaker must keep the same voice across languages');
+      customOwners.set(speakerId,voice.id);
+    }
+    requireValid(!customOwners.has(speakerId)||customOwners.get(speakerId)===voice.id,
+      'Custom speaker must keep the same voice across languages');
     assigned.set(key,voice);
     const delivery=string(entry.deliveryProfile??plan.deliveryProfile??'neutral','Delivery profile');
     requireValid(Object.hasOwn(deliveryProfiles,delivery),'Unknown delivery profile: '+delivery);
     const defaults=deliveryProfiles[delivery as keyof typeof deliveryProfiles];
-    const pace=entry.speakingPace??(voice.provider==='vieneu'?1:defaults.englishPace);
+    const pace=entry.speakingPace??(voice.provider==='kokoro'?defaults.englishPace:1);
     const pauseMs=entry.pauseAfterMs??defaults.pauseAfterMs;
     requireValid(typeof pace==='number'&&Number.isFinite(pace)&&pace>=.75&&pace<=1.25,'Invalid speaking pace');
     requireValid(typeof pauseMs==='number'&&Number.isSafeInteger(pauseMs)&&pauseMs>=0&&pauseMs<=15000,'Invalid pause');

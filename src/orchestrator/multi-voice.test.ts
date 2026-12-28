@@ -130,3 +130,13 @@ test('Cached measured handoff assembles child speech, groups scenes and enforces
     assert.throws(()=>measureEarlyVoice(brief,scope,script,pin),/checksum mismatch/);
   }finally{process.chdir(original);rmSync(scratch,{recursive:true,force:true});}
 });
+
+test('Director custom voice keeps the approved mixed-language narration in one turn',()=>{
+  const custom={...scope,earlyVoice:{...scope.earlyVoice,usage:'NONCOMMERCIAL',
+    casting:[vi,{...en,speakerId:'waiter'},{...vi,speakerId:'guide',voiceId:'CUSTOM_VN_F02',codeSwitch:true}]}};
+  const result=earlyVoicePlan(brief,custom,script);
+  assert.equal(result.cast.length,3);
+  assert.equal(result.cast[2].voice.id,'CUSTOM_VN_F02');
+  assert.equal(result.cast[2].text,lines[2]);
+  assert.equal(result.voicePlan.usage,'NONCOMMERCIAL');
+});

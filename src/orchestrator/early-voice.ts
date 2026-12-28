@@ -10,10 +10,12 @@ import {narrationExcerpts} from '../skills/s06/narration.ts';
 import {decodeWav,encodeWav} from '../skills/s06/dsp.ts';
 import {castVoicePlan,technicalSpeechQa} from '../skills/s06/voice-engine.ts';
 
+import {customIdentity,customVoices} from '../skills/s06/custom-voice.ts';
+
 export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,Json>){
   const scope=object(scopeValue,'Approved production scope'),settings=object(scope.earlyVoice,'Early voice policy');
   requireValid(scope.voice==='REQUIRED'&&brief.reference.format==='SPP-1.0','Early voice requires a narrated SPP');
-  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish','revisionVoiceReport','vieneuRuntime'].includes(k)),
+  requireValid(settings.fps===30&&Object.keys(settings).every(k=>['voiceId','locale','pace','speakerId','fps','sceneKeys','tailFrames','casting','durationRangeSeconds','reuseEnglish','revisionVoiceReport','vieneuRuntime','usage'].includes(k)),
     'Invalid early voice policy');
   if(settings.durationRangeSeconds!==undefined){
     const range=list(settings.durationRangeSeconds,'Approved duration range');
@@ -39,7 +41,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
     const voice=object(casting[index],'Approved voice casting');
     requireValid(typeof voice.pace==='number'&&Number.isFinite(voice.pace)&&typeof voice.locale==='string'&&
       typeof voice.speakerId==='string'&&voice.speakerId.trim(),'Early voice casting must be explicit');
-    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans','reviewedWav'].includes(k)),
+    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans','reviewedWav','codeSwitch'].includes(k)),
       'Unsupported per-segment casting field');
     const matches=list(script.segments,'Verified S01 segments').map(x=>object(x,'Script segment')).filter(x=>x.text===line.source&&(line.segmentKey===undefined||x.key===line.segmentKey));
     requireValid(matches.length===1,'Scoped speech needs one exact verified source segment');
@@ -48,6 +50,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
     const base={segmentId:matches[0].id,segmentRevision:matches[0].revision,sceneId:string(sceneKeys[index],'Scene key'),
       speakerId:voice.speakerId,voicePreference:string(voice.voiceId,'Scoped voice ID'),language:voice.locale,
       speakingPace:voice.pace,exactSpokenText:line.text,
+      ...(voice.codeSwitch===true?{codeSwitch:true}:{}),
       ...(voice.pauseAfterMs===undefined?{}:{pauseAfterMs:voice.pauseAfterMs})};
     if(voice.synthesisSpans===undefined)return [{...base,...(voice.reviewedWav===undefined?{}:{reviewedWav:voice.reviewedWav})}];
     requireValid(voice.reviewedWav===undefined,'Reviewed WAV must cover one complete spoken unit');
@@ -63,7 +66,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
         exactSpokenText:text.slice(start,end),spokenSpan:{start,end},pauseAfterMs:childIndex===children.length-1?(base.pauseAfterMs??0):0};
     });
   });
-  const voicePlan={segments,...(settings.vieneuRuntime===undefined?{}:{vieneuRuntime:settings.vieneuRuntime}),
+  const voicePlan={segments,...(settings.usage===undefined?{}:{usage:settings.usage}),...(settings.vieneuRuntime===undefined?{}:{vieneuRuntime:settings.vieneuRuntime}),
     ...(settings.reuseEnglish===undefined?{}:{reuseEnglish:settings.reuseEnglish}),
     ...(settings.revisionVoiceReport===undefined?{}:{revisionVoiceReport:settings.revisionVoiceReport})};
   const cast=castVoicePlan(voicePlan,script);
@@ -80,7 +83,8 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
 export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Json>,pin:Record<string,Json>){
   const {voicePlan,cast,tail}=earlyVoicePlan(brief,scope,script);
   const root=resolve('output');
-  const manifest=cast.map(s=>s.voice.provider==='kokoro'?'voice/kokoro/runtime-lock.json':'r09.2-b02/voice-casting/model-codec-checksums.json');
+  const customIds=customVoices.filter(v=>cast.some(s=>s.voice.id===v.id)).map(v=>v.id);
+  const manifest=cast.filter(s=>s.voice.provider!=='omnivoice').map(s=>s.voice.provider==='kokoro'?'voice/kokoro/runtime-lock.json':'r09.2-b02/voice-casting/model-codec-checksums.json');
   const runtime=voicePlan.vieneuRuntime===undefined?null:object(voicePlan.vieneuRuntime,'Pinned VieNeu runtime');
   const providerInputs=[...new Set(manifest)].map(p=>{
     if(!runtime||!p.startsWith('r09.2-b02/'))return sha256(readInput(root,p));
@@ -89,6 +93,8 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
     requireValid(sha256(manifestBytes)===runtime.manifestSha256,'VieNeu runtime manifest checksum mismatch');
     return sha256(manifestBytes);
   });
+  const customPins=new Map(customIds.map(id=>[id,customIdentity(id).providerPin]));
+  providerInputs.push(...customPins.values());
   const cli=fileURLToPath(new URL('../skills/s06/voice-cli.ts',import.meta.url));
   const packageInput={...brief.metadata,version:'SPP-1.0',canonicalScript:brief.script,voicePlan};
   const key=sha256(canonical({packageInput,pin,providerInputs,coordinator:sha256(readFileSync(fileURLToPath(import.meta.url))),runner:sha256(readFileSync(cli)),
@@ -104,7 +110,7 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
   const reused=existsSync(resolve(root,pfr));
   if(!reused){
     const r=spawnSync(process.execPath,['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',cli,'run',input,id,source],
-      {encoding:'utf8',windowsHide:true,timeout:600_000,maxBuffer:16*1024*1024});
+      {encoding:'utf8',windowsHide:true,timeout:customIds.length?1_800_000:600_000,maxBuffer:16*1024*1024});
     requireValid(r.status===0&&!r.error,'Early voice execution failed: '+(r.error?.message??r.stderr??'').slice(-1000));
   }
   const bytes=readInput(root,pfr),report=object(JSON.parse(bytes.toString('utf8')),'Early voice report');
@@ -128,6 +134,9 @@ export function measureEarlyVoice(brief:Brief,scope:Json,script:Record<string,Js
     const provenance=object(measured.provenance,'Synthesis provider provenance');
     requireValid(typeof provenance.providerPin==='string'&&/^[a-f\d]{64}$/u.test(provenance.providerPin)&&
       typeof provenance.key==='string'&&file==='voice/cache/'+provenance.key+'/voice.wav','Invalid synthesis provider fingerprint');
+    const customVoice=customVoices.find(v=>v.id===cast[index].voice.id);
+    if(customVoice)requireValid(provenance.providerPin===customPins.get(customVoice.id),
+      'Custom voice report provider pin mismatch');
     return {cast:cast[index],audio,qa,wav,provenance};
   });
   const groups:typeof measuredRows[]=[];

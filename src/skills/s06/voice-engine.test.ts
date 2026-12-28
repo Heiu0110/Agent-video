@@ -61,3 +61,16 @@ test('reviewed WAV keeps display text exact and pins cache identity',()=>{
   assert.equal(withWav.text,synthesized.text);
   assert.notEqual(voiceCacheKey(withWav,'pins'),voiceCacheKey(synthesized,'pins'));
 });
+
+test('owner custom casting preserves a whole bilingual turn and isolates caches',()=>{
+  const a={...segment,voicePreference:'CUSTOM_VN_F01',codeSwitch:true,exactSpokenText:'Hãy đọc A glass of water.'};
+  const c={...a,voicePreference:'CUSTOM_VN_F02'};
+  const cast=(entry:typeof a)=>castVoicePlan({usage:'NONCOMMERCIAL',segments:[entry]})[0];
+  assert.throws(()=>castVoicePlan({segments:[a]}),/NONCOMMERCIAL/);
+  assert.equal(cast(a).voice.id,'CUSTOM_VN_F01');
+  assert.equal(cast(a).text,a.exactSpokenText);
+  assert.notEqual(voiceCacheKey(cast(a),'pin'),voiceCacheKey(cast(c),'pin'));
+  const other={...segment,segmentId:'reply',language:'en-US',exactSpokenText:'Hello.'};
+  assert.throws(()=>castVoicePlan({usage:'NONCOMMERCIAL',segments:[a,other]}),/same voice/);
+  assert.equal(castVoicePlan({usage:'NONCOMMERCIAL',segments:[a,{...other,speakerId:'waiter'}]})[1].voice.provider,'kokoro');
+});
