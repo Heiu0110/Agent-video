@@ -5,6 +5,7 @@ import {narrationExcerpts} from './narration.ts';
 import type {Doc} from './input.ts';
 import type {Json} from '../../orchestrator/runtime.ts';
 
+import {planPronunciation} from './pronunciation.ts';
 import {customVoices} from './custom-voice.ts';
 
 export const voices = [
@@ -101,7 +102,10 @@ export function castVoicePlan(value:Json, approved?:Doc){
       typeof reviewedWav.file==='string'&&reviewedWav.file.endsWith('.wav')&&
       typeof reviewedWav.sha256==='string'&&/^[a-f0-9]{64}$/.test(reviewedWav.sha256)&&
       typeof reviewedWav.evidence==='string'&&reviewedWav.evidence.trim(),'Reviewed WAV requires approved whole-unit narration and a file, digest and provenance');
-    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(spokenSpan?{spokenSpan}:{}),
+    requireValid(entry.pronunciation===undefined||voice.provider==='omnivoice'&&!reviewedWav,
+      'Pronunciation synthesis policy requires a custom voice and a newly generated WAV');
+    const pronunciation=entry.pronunciation===undefined?undefined:planPronunciation(text,entry.pronunciation);
+    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(pronunciation?{pronunciation}:{}),...(spokenSpan?{spokenSpan}:{}),
       ...(reviewedWav?{reviewedWav:{file:String(reviewedWav.file),sha256:String(reviewedWav.sha256),evidence:String(reviewedWav.evidence)}}:{})};
   });
   for(const source of spans.values()){

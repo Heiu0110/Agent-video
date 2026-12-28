@@ -84,6 +84,8 @@ function main(){
     if(brief.status!=='READY')return {segment,status:'BLOCKED',reason:'SPP capability preflight did not pass'};
     const english=segment.voice.provider==='kokoro';
     const custom=segment.voice.provider==='omnivoice';
+    if(segment.pronunciation?.issues.length)
+      return {segment,status:'BLOCKED',reason:'Pronunciation normalization requires review'};
     const reuse=english?(englishOrigin??previousRevision):previousRevision;
     if(english&&!existsSync(kokoroLock))return {segment,status:'BLOCKED',reason:'Kokoro runtime lock is missing'};
     if((!english&&segment.pace!==1)||segment.direction.tone!=='neutral'||segment.direction.emotion!=='neutral'){
@@ -137,7 +139,7 @@ function main(){
           if(reviewed)writeFileSync(candidate,reviewed,{flag:'wx'});
           else {
             const raw=english||custom?join(tmp,'native.wav'):candidate;
-            const run=spawnSync(interpreter,[adapter,custom?customRoot:english?kokoroRoot:activeModelRoot,raw],{input:JSON.stringify(identity?{text:segment.text,take,profile:identity.profile,runtimePin:identity.runtimePin}:{text:segment.text,preset:segment.voice.preset,
+            const run=spawnSync(interpreter,[adapter,custom?customRoot:english?kokoroRoot:activeModelRoot,raw],{input:JSON.stringify(identity?{text:segment.pronunciation?.synthesisText??segment.text,take,profile:identity.profile,runtimePin:identity.runtimePin}:{text:segment.text,preset:segment.voice.preset,
               pace:segment.pace,language:segment.language.toLowerCase(),providerPin:modelPin,...(!english&&runtime?{runtimeManifestSha256:runtime.manifestSha256}:{})}),encoding:'utf8',timeout:custom?600_000:180_000,windowsHide:true});
             requireValid(run.status===0,run.error?.message||run.stderr.slice(-1800)||'Local voice generation failed');
             if(english||custom)tool('ffmpeg',['-v','error','-xerror','-i',raw,'-ar','48000','-ac','2','-c:a','pcm_s16le',candidate]);

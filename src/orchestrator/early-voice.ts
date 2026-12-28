@@ -41,7 +41,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
     const voice=object(casting[index],'Approved voice casting');
     requireValid(typeof voice.pace==='number'&&Number.isFinite(voice.pace)&&typeof voice.locale==='string'&&
       typeof voice.speakerId==='string'&&voice.speakerId.trim(),'Early voice casting must be explicit');
-    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans','reviewedWav','codeSwitch'].includes(k)),
+    if(settings.casting!==undefined)requireValid(Object.keys(voice).every(k=>['voiceId','locale','pace','speakerId','pauseAfterMs','synthesisSpans','reviewedWav','codeSwitch','pronunciation'].includes(k)),
       'Unsupported per-segment casting field');
     const matches=list(script.segments,'Verified S01 segments').map(x=>object(x,'Script segment')).filter(x=>x.text===line.source&&(line.segmentKey===undefined||x.key===line.segmentKey));
     requireValid(matches.length===1,'Scoped speech needs one exact verified source segment');
@@ -51,6 +51,7 @@ export function earlyVoicePlan(brief:Brief,scopeValue:Json,script:Record<string,
       speakerId:voice.speakerId,voicePreference:string(voice.voiceId,'Scoped voice ID'),language:voice.locale,
       speakingPace:voice.pace,exactSpokenText:line.text,
       ...(voice.codeSwitch===true?{codeSwitch:true}:{}),
+      ...(voice.pronunciation===undefined?{}:{pronunciation:voice.pronunciation}),
       ...(voice.pauseAfterMs===undefined?{}:{pauseAfterMs:voice.pauseAfterMs})};
     if(voice.synthesisSpans===undefined)return [{...base,...(voice.reviewedWav===undefined?{}:{reviewedWav:voice.reviewedWav})}];
     requireValid(voice.reviewedWav===undefined,'Reviewed WAV must cover one complete spoken unit');
