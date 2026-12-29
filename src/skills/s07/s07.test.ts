@@ -8,7 +8,8 @@ import type {Step} from '../../orchestrator/runtime.ts';
 import {fixtureSteps} from '../../orchestrator/fixtures.ts';
 import {sha256} from '../s01/input.ts';
 import {tool} from '../s06/media.ts';
-import {resolveAacBitrate,validatePair,verifiedMedia} from './input.ts';
+import {encodeWav} from '../s06/dsp.ts';
+import {resolveAacBitrate,validateMasterSampleCount,validatePair,verifiedMedia} from './input.ts';
 import {audioEncodeArgs,renderKey} from './render.ts';
 import {verifyReceipt} from './executor.ts';
 import {colorFidelity,levelFidelity,policy,readiness,validateMetadata,verifyReview} from './qa.ts';
@@ -19,6 +20,23 @@ const review={timelineRef:timeline,state:'FINAL'};
 const fingerprint=sha256(canonical(review));
 const bundle={state:'FINAL',reviewContent:review,reviewFingerprint:fingerprint,approval:{reviewer:'FIXTURE',fingerprint},
   validation:{technical:'PASS',audioReview:'REVIEW_RECORDED'}};
+test('1924 frames at 30 fps require exactly 3078400 stereo sample frames',()=>{
+  const expected=3_078_400;
+  const wav=encodeWav(new Float32Array(expected*2));
+  assert.doesNotThrow(()=>validateMasterSampleCount(wav,expected,1924,30,1));
+  assert.throws(()=>validateMasterSampleCount(wav,expected*2,1924,30,1),/sample count mismatch/);
+  for(const count of [expected-1,expected+1]){
+    assert.throws(()=>validateMasterSampleCount(wav,count,1924,30,1),/sample count mismatch/);
+    const wrongLength=encodeWav(new Float32Array(count*2));
+    assert.throws(()=>validateMasterSampleCount(wrongLength,expected,1924,30,1),/sample count mismatch/);
+  }
+});
+test('S07 preserves S06 integer and fractional frame-rate rounding',()=>{
+  for(const [frames,numerator,denominator,expected] of [[1,24,1,2000],[1,30000,1001,1602],[5,30000,1001,8008]]){
+    const wav=encodeWav(new Float32Array(expected*2));
+    assert.doesNotThrow(()=>validateMasterSampleCount(wav,expected,frames,numerator,denominator));
+  }
+});
 test('only the exact approved FINAL and FROZEN pair can pass',()=>{
   assert.deepEqual(validatePair(bundle,timeline),review);
   assert.throws(()=>validatePair(bundle,{...timeline,revision:5}),/revision or checksum/);

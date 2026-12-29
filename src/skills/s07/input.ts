@@ -5,7 +5,7 @@ import {list,object,readInput,requireValid,sha256,string} from '../s01/input.ts'
 import {equal,loadPinnedArtifact} from '../s02/input.ts';
 import {json,loadAudioRequest,pin} from '../s06/input.ts';
 import type {Doc} from '../s06/input.ts';
-import {decodeWav} from '../s06/dsp.ts';
+import {decodeWav,quantizeFrame} from '../s06/dsp.ts';
 import {renderCaptions} from '../s06/captions.ts';
 import type {Caption} from '../s06/captions.ts';
 import {compileAudio} from '../s06/planner.ts';
@@ -24,6 +24,11 @@ export function verifiedMedia(root:string,file:string,digest:string,length:numbe
 export function resolveAacBitrate(value:unknown=192){
   requireValid(value===192||value===256||value===320,'AAC bitrate must be 192, 256 or 320 kbps');
   return value;
+}
+
+export function validateMasterSampleCount(wav:Buffer,sampleFrames:unknown,frames:number,numerator:number,denominator:number){
+  const expected=quantizeFrame(frames,numerator,denominator);
+  requireValid(sampleFrames===expected&&decodeWav(wav).length===expected*2,'Master sample count mismatch');
 }
 
 export function validatePair(bundle:Doc,timelineRef:Doc){
@@ -90,8 +95,7 @@ export function loadRenderRequest(path:string){
   requireValid(equal({...profile,aacBitrateKbps:expected.aacBitrateKbps},expected)&&[width,height].every(n=>typeof n==='number'&&Number.isInteger(n)&&n>0&&n%2===0),
     'Output profile must match frozen picture and MP4/AAC policy');
   const frames=approved.map.totalFrames, seconds=frames*approved.fpsDenominator/approved.fpsNumerator;
-  requireValid(data.sampleFrames===seconds*48000&&decodeWav(readInput(root,master.file)).length===Number(data.sampleFrames)*2,
-    'Master sample count mismatch');
+  validateMasterSampleCount(readInput(root,master.file),data.sampleFrames,frames,approved.fpsNumerator,approved.fpsDenominator);
   const captions=list(review.captions,'Approved captions');
   const captionStatus=object(audio.document.validation,'Bundle validation').captions;
   const voice=list(result.voiceTiming,'Approved voice timing');
