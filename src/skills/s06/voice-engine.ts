@@ -6,6 +6,7 @@ import type {Doc} from './input.ts';
 import type {Json} from '../../orchestrator/runtime.ts';
 
 import {planPronunciation} from './pronunciation.ts';
+import {planVoiceTurn,voiceDirectorContext} from './voice-director.ts';
 import {customVoices} from './custom-voice.ts';
 
 export const voices = [
@@ -32,6 +33,7 @@ export const deliveryProfiles = {
 
 export function castVoicePlan(value:Json, approved?:Doc){
   const plan=object(value,'SPP voicePlan');
+  const context=voiceDirectorContext(plan.director,plan.usage);
   const assigned=new Map<string,typeof voices[number]>();
   const ids=new Set<string>();
   const customOwners=new Map<string,string>();
@@ -68,7 +70,7 @@ export function castVoicePlan(value:Json, approved?:Doc){
     const requestedLocale=string(entry.language??plan.language??selected?.language??'en','Language').toLowerCase();
     const locale=requestedLocale==='en'&&selected?.language.startsWith('en-')?selected.language.toLowerCase():requestedLocale;
     const language=({'en':'en-US','en-us':'en-US','en-gb':'en-GB','vi':'vi-VN','vi-vn':'vi-VN'} as Record<string,string>)[locale];
-    requireValid(['vi-VN','en-US','en-GB'].includes(language)&&(entry.codeSwitch!==true||selected?.provider==='omnivoice'),
+    requireValid(['vi-VN','en-US','en-GB'].includes(language)&&(context||entry.codeSwitch!==true||selected?.provider==='omnivoice'),
       'Use separate approved monolingual segments or imported narration for mixed speech');
     requireValid(!language.startsWith('en-')||!/[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/iu.test(text),
       'Possible language mismatch; confirm approved segment language');
@@ -78,7 +80,9 @@ export function castVoicePlan(value:Json, approved?:Doc){
     requireValid(!existing||!selected||existing.id===selected.id,'Conflicting casting for speaker and language');
     const candidates=voices.filter(v=>v.language===language&&v.provider!=='omnivoice');
     const used=new Set([...assigned.values()].map(v=>v.id));
-    const voice=existing??selected??candidates.find(v=>!used.has(v.id))??candidates[0];
+    const directed=context?planVoiceTurn(context,entry,text,language,voices,selected,existing,used):null;
+    const voice=directed?.voice??existing??selected??candidates.find(v=>!used.has(v.id))??candidates[0];
+    requireValid(entry.codeSwitch!==true||voice.provider==='omnivoice','Mixed speech requires a whole-turn bilingual voice');
     if(voice.provider==='omnivoice'){
       requireValid(plan.usage==='NONCOMMERCIAL','Custom voice requires an explicit NONCOMMERCIAL usage scope');
       requireValid(!range,'Custom speaker requires a complete bilingual turn');
@@ -92,11 +96,12 @@ export function castVoicePlan(value:Json, approved?:Doc){
     const delivery=string(entry.deliveryProfile??plan.deliveryProfile??'neutral','Delivery profile');
     requireValid(Object.hasOwn(deliveryProfiles,delivery),'Unknown delivery profile: '+delivery);
     const defaults=deliveryProfiles[delivery as keyof typeof deliveryProfiles];
-    const pace=entry.speakingPace??(voice.provider==='kokoro'?defaults.englishPace:1);
-    const pauseMs=entry.pauseAfterMs??defaults.pauseAfterMs;
+    const pace=directed&&voice.provider!=='kokoro'?1:entry.speakingPace??directed?.pace??(voice.provider==='kokoro'?defaults.englishPace:1);
+    const pauseMs=entry.pauseAfterMs??directed?.pauseMs??defaults.pauseAfterMs;
+    requireValid(!directed||entry.speakingPace===undefined||typeof entry.speakingPace==='number'&&Number.isFinite(entry.speakingPace)&&entry.speakingPace>=.75&&entry.speakingPace<=1.25,'Invalid requested speaking pace');
     requireValid(typeof pace==='number'&&Number.isFinite(pace)&&pace>=.75&&pace<=1.25,'Invalid speaking pace');
     requireValid(typeof pauseMs==='number'&&Number.isSafeInteger(pauseMs)&&pauseMs>=0&&pauseMs<=15000,'Invalid pause');
-    const direction={tone:string(entry.tone??'neutral','Tone'),emotion:string(entry.emotion??'neutral','Emotion')};
+    const direction=directed?{tone:'neutral',emotion:'neutral'}:{tone:string(entry.tone??'neutral','Tone'),emotion:string(entry.emotion??'neutral','Emotion')};
     const reviewedWav=entry.reviewedWav===undefined?null:object(entry.reviewedWav,'Reviewed WAV');
     if(reviewedWav)requireValid(approved&&!range&&Object.keys(reviewedWav).length===3&&
       typeof reviewedWav.file==='string'&&reviewedWav.file.endsWith('.wav')&&
@@ -105,7 +110,7 @@ export function castVoicePlan(value:Json, approved?:Doc){
     requireValid(entry.pronunciation===undefined||voice.provider==='omnivoice'&&!reviewedWav,
       'Pronunciation synthesis policy requires a custom voice and a newly generated WAV');
     const pronunciation=entry.pronunciation===undefined?undefined:planPronunciation(text,entry.pronunciation);
-    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(pronunciation?{pronunciation}:{}),...(spokenSpan?{spokenSpan}:{}),
+    return {id,sceneId,speakerId,language,text,voice,pace,pauseMs,direction,...(directed?{speechDirection:{...directed.direction,pace,pauseAfterMs:pauseMs}}:{}),...(pronunciation?{pronunciation}:{}),...(spokenSpan?{spokenSpan}:{}),
       ...(reviewedWav?{reviewedWav:{file:String(reviewedWav.file),sha256:String(reviewedWav.sha256),evidence:String(reviewedWav.evidence)}}:{})};
   });
   for(const source of spans.values()){
@@ -120,7 +125,8 @@ export function castVoicePlan(value:Json, approved?:Doc){
 }
 
 export function voiceCacheKey(segment:ReturnType<typeof castVoicePlan>[number], providerPin:string, take=0){
-  return sha256(canonical({version:'voice-engine-v1',segment,providerPin,take}));
+  const {speechDirection:_directorMetadata,...synthesis}=segment;
+  return sha256(canonical({version:'voice-engine-v1',segment:synthesis,providerPin,take}));
 }
 
 type VoiceSourceBlock = {text?:unknown; ordinal:number; key?:unknown; revision?:unknown; sourceRef?:unknown};

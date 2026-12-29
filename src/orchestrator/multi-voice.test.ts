@@ -140,3 +140,18 @@ test('Director custom voice keeps the approved mixed-language narration in one t
   assert.equal(result.cast[2].text,lines[2]);
   assert.equal(result.voicePlan.usage,'NONCOMMERCIAL');
 });
+
+test('Director context resolves automatic teacher casting before measured voice handoff',()=>{
+  const directed={...scope,earlyVoice:{...scope.earlyVoice,usage:'NONCOMMERCIAL',
+    director:{genre:'English education',audience:'beginners'},
+    casting:[
+      {speakerId:'teacher',locale:'vi-VN',speakerRole:'teacher',codeSwitch:false},
+      {speakerId:'waiter',locale:'en-US',speakerRole:'character',codeSwitch:false},
+      {speakerId:'teacher',locale:'vi-VN',speakerRole:'teacher',codeSwitch:true},
+    ]}};
+  const result=earlyVoicePlan(brief,directed,script);
+  assert.deepEqual(result.cast.map(row=>row.voice.id),['CUSTOM_VN_F01','EN_US_F01','CUSTOM_VN_F01']);
+  assert.equal(result.cast[2].text,lines[2]);
+  assert.equal(result.cast[2].speechDirection?.rationale,'SPEAKER_CONTINUITY');
+  assert.equal(result.cast[1].pace,.92);
+});

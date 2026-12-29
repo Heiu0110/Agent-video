@@ -7,7 +7,9 @@ import {canonical} from '../../orchestrator/runtime.ts';
 import {object, readInput, requireValid, sha256, string} from '../s01/input.ts';
 import {loadPinnedArtifact} from '../s02/input.ts';
 import {castVoicePlan, deliveryProfiles, matchesPriorVoice, technicalSpeechQa, voiceCacheKey, voices} from './voice-engine.ts';
-import {tool} from './media.ts';
+import {inspectMaster,tool} from './media.ts';
+import {decodeWav} from './dsp.ts';
+import {detectVoiceIssues,voiceLicenseEligibility} from './voice-director.ts';
 
 import {customIdentity,customProvider,customPython,customRoot} from './custom-voice.ts';
 
@@ -33,7 +35,7 @@ const registry={
 function main(){
   const [command,path,runId,option,...rest]=process.argv.slice(2);
   if(command==='profile'&&!path){console.log(JSON.stringify({...capabilityProfile,voiceLibrary:voices,voiceProviders:registry,
-    voiceRouting:{defaultEnglishLocale:'en-US',deliveryProfiles},
+    voiceRouting:{defaultEnglishLocale:'en-US',deliveryProfiles,voiceLicenseEligibility},
     speechQuality:{asr:'NOT_VERIFIED',pronunciation:'NOT_VERIFIED',prosody:'NOT_VERIFIED'}},null,2));return;}
   requireValid((command==='plan'||command==='run')&&path&&runId&&/^[a-z0-9][a-z0-9-]{0,48}$/.test(runId)&&!rest.length,
     'Usage: voice:run -- plan|run <SPP.json> <run-id> [--sample|S01-pin.json]; or profile');
@@ -158,13 +160,22 @@ function main(){
       requireValid(cached.key===key&&sha256(bytes)===cached.sha256,'Voice cache checksum mismatch');
       requireValid(!reviewed||reviewed.equals(bytes),'Reviewed WAV cache differs from the approved file');
       requireValid(qa.technical==='PASS','Cached speech failed technical QA');
+      const audioReview=segment.speechDirection?(()=>{
+        const pcm=decodeWav(bytes);
+        const edge=(a:Float32Array)=>20*Math.log10(Math.max(1e-12,...a.map(Math.abs)));
+        const boundaries={startDbFS:edge(pcm.slice(0,960)),endDbFS:edge(pcm.slice(-960))};
+        const m=inspectMaster(wav,qa.sampleFrames);
+        return {rawVoice:{integratedLufs:m.integratedLufs,truePeakDbTP:m.truePeakDbTP,boundaries},
+          mixedAudio:'NOT_RUN',backgroundMusicBalance:'NOT_RUN',...detectVoiceIssues(qa,boundaries)};
+      })():null;
       const digest=sha256(bytes);
       return {segment,status:'TECHNICALLY_VERIFIED',cacheHit,take,qa,inference:cached.metrics??null,
+        ...(audioReview?{audioReview}:{}),
         timeline:{measuredSeconds:qa.seconds,pauseAfterMs:segment.pauseMs},
         importAsset:{provider:'IMPORTED',file:'voice/cache/'+key+'/voice.wav',sha256:digest,
           source:provider.model+' '+segment.voice.preset,license:provider.license},
         provenance:{key,provider,providerPin:modelPin,...(prior?{reusedSourcePin:reuse!.report.sourcePin,reusedSegmentId:prior.segment.id}:{})}};
-    }catch(error){return {segment,status:'BLOCKED',reason:(error as Error).message};}
+    }catch(error){return {segment,status:'BLOCKED',...(segment.speechDirection?{recovery:'HUMAN_REVIEW_REQUIRED'}:{}),reason:(error as Error).message};}
   });
   const status=results.some(x=>x.status==='BLOCKED')?'BLOCKED':command==='plan'?'PLANNED':'TECHNICALLY_VERIFIED';
   const result={version:'PFR-1.0',script:brief.reference,capabilityProfileVersion:'ACP-1.0',scope:sample?'VOICE_SAMPLE':'VOICE_PREFLIGHT',
