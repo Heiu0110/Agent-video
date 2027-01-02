@@ -18,7 +18,7 @@ import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,nativ
 import {nativePreviewFixture} from './native-preview.fixture.ts';
 import {compareRegions,parityAnchors,structuralParity} from './creative-parity.ts';
 import type {Picture} from './creative-parity.ts';
-import {assertAutonomousAudioRights,autonomousIntake,autonomousReceipt,autonomousAuthorization,deliverAutonomous} from './autonomous-policy.ts';
+import {assertAutonomousAudioRights,autonomousIntake,autonomousReceipt,autonomousAuthorization,deliverAutonomous,localAudioResources} from './autonomous-policy.ts';
 
 const text = 'The seed rolls downhill.';
 const brief = adaptScript('script.md', Buffer.from(text));
@@ -305,6 +305,24 @@ test('Autonomous intake requires a native chain and preserves voice and asset re
   assert.throws(()=>assertAutonomousAudioRights(intake,asset),/rights evidence/);
   assert.throws(()=>assertAutonomousAudioRights(intake,{...asset,license:'CC BY-NC'}),/Restricted audio/);
   assert.doesNotThrow(()=>assertAutonomousAudioRights({...intake,rights:[{...asset,usage:'COMMERCIAL',evidence:'Fixture license'}]},asset));
+});
+
+test('Local resource selection pins provenance, filters usage and permits optional narration-only fallback',t=>{
+  const root=mkdtempSync(join(tmpdir(),'local-resources-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,'music.wav'),'fixture bytes');
+  writeFileSync(join(root,'rights.txt'),'fixture license evidence');
+  const entry={id:'music',role:'MUSIC',file:'music.wav',sha256:sha256('fixture bytes'),source:'fixture source',
+    license:'CC BY-NC',usage:'NONCOMMERCIAL',attribution:'Fixture credit',profiles:['KNOWLEDGE'],moods:['calm'],
+    evidence:{file:'rights.txt',sha256:sha256('fixture license evidence')}};
+  const catalog={version:'LOCAL-AUDIO-1.0',assets:[entry]};
+  const selected=localAudioResources(root,catalog,'NONCOMMERCIAL','KNOWLEDGE','calm');
+  assert.equal(selected.music?.asset.provider,'IMPORTED');
+  assert.equal(selected.music?.rights.attribution,'Fixture credit');
+  assert.equal(localAudioResources(root,catalog,'COMMERCIAL','KNOWLEDGE','calm').fallback,'NARRATION_ONLY_IF_MUSIC_OPTIONAL');
+  assert.equal(localAudioResources(root,catalog,'NONCOMMERCIAL','KNOWLEDGE','other').music,null);
+  writeFileSync(join(root,'rights.txt'),'changed');
+  assert.throws(()=>localAudioResources(root,catalog,'NONCOMMERCIAL','KNOWLEDGE','calm'),/checksum mismatch/);
 });
 
 test('Autonomous local delivery needs parity, exact bytes and a free or identical destination',t=>{

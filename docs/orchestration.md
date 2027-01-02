@@ -126,3 +126,9 @@ Use production:run -- context <run-id> --task=<task-id> to obtain a small task p
 Before searching generated output, select the case, task and named evidence file. Avoid grepping raw render props or media assets, or copying whole manifests into a task prompt. Use CLI diagnostics for checksums, timing, files, technical QA and render work. Delegate only independent creative work that benefits from separate interpretation.
 
 context-metrics.json records UTF-8 JSON bytes (including newline), direct Coordinator child calls and captured child output bytes, checkpoint hits and local runtime. These do not include subprocess descendants, Codex transport, tokenization or billing. External tool calls, global subagent invocations, tokens and quota remain NOT_MEASURED without reliable telemetry.
+
+## R11.6e · Local S06 audio resources
+
+Use production:run -- resources <catalog.json> <NONCOMMERCIAL|COMMERCIAL> <content-profile> <mood> before authoring the bounded native scope. LOCAL-AUDIO-1.0 entries contain id, role (MUSIC or SFX), file and SHA-256, source, license, usage, attribution, profiles, moods, and evidence {file, sha256}. Locators are local and relative to output. Master verifies actual rights before putting a record in the catalog; matching hashes verify recorded provenance and media identity.
+
+The command returns a mood/profile-matched music candidate and matching SFX. It checks files and rights evidence and returns existing IMPORTED asset and intake rights records. Master binds only chosen cues, retains attribution and existing S06 authorization, and uses narration-only when eligible music is missing and music is optional. A required asset without verified rights remains blocked. This is an intake helper, with no download, synthesis, upload, publication or automatic cue approval.

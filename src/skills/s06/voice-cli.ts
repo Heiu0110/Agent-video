@@ -132,14 +132,14 @@ function main(){
       }else if(existsSync(cache)){
         cacheHit=true;
       }else{
-        const interpreter=custom?customPython:english?join(kokoroRoot,'.venv/Scripts/python.exe'):activePython;
-        requireValid(existsSync(interpreter),'Pinned offline voice environment is missing');
         mkdirSync(cacheRoot,{recursive:true});
         const tmp=mkdtempSync(join(cacheRoot,'take-'));
         try{
           const candidate=join(tmp,'voice.wav');
           if(reviewed)writeFileSync(candidate,reviewed,{flag:'wx'});
           else {
+            const interpreter=custom?customPython:english?join(kokoroRoot,'.venv/Scripts/python.exe'):activePython;
+            requireValid(existsSync(interpreter),'Pinned offline voice environment is missing');
             const raw=english||custom?join(tmp,'native.wav'):candidate;
             const run=spawnSync(interpreter,[adapter,custom?customRoot:english?kokoroRoot:activeModelRoot,raw],{input:JSON.stringify(identity?{text:segment.pronunciation?.synthesisText??segment.text,take,profile:identity.profile,runtimePin:identity.runtimePin}:{text:segment.text,preset:segment.voice.preset,
               pace:segment.pace,language:segment.language.toLowerCase(),providerPin:modelPin,...(!english&&runtime?{runtimeManifestSha256:runtime.manifestSha256}:{})}),encoding:'utf8',timeout:custom?600_000:180_000,windowsHide:true});
@@ -164,7 +164,7 @@ function main(){
         const pcm=decodeWav(bytes);
         const edge=(a:Float32Array)=>20*Math.log10(Math.max(1e-12,...a.map(Math.abs)));
         const boundaries={startDbFS:edge(pcm.slice(0,960)),endDbFS:edge(pcm.slice(-960))};
-        const m=inspectMaster(wav,qa.sampleFrames);
+        const m=inspectMaster(wav,qa.sampleFrames,true);
         return {rawVoice:{integratedLufs:m.integratedLufs,truePeakDbTP:m.truePeakDbTP,boundaries},
           mixedAudio:'NOT_RUN',backgroundMusicBalance:'NOT_RUN',...detectVoiceIssues(qa,boundaries)};
       })():null;

@@ -35,15 +35,16 @@ export function checkAudioDuration(actualSamples:number,expectedSamples:number,t
   requireValid(Number.isSafeInteger(actualSamples)&&Math.abs(actualSamples-expectedSamples)<=tolerance,
     'Decoded audio duration differs from plan');
 }
-export function inspectMaster(file:string,expectedSamples:number){
+export function inspectMaster(file:string,expectedSamples:number,combineDecode=false){
   const {stream,format}=audioStream(file);
   requireValid(format==='wav'&&stream.codec_name==='pcm_s16le'&&Number(stream.sample_rate)===rate&&stream.channels===2,
     'Unexpected master audio format');
   const samples=decodeWav(readFileSync(file)), result=stats(samples);
   checkAudioDuration(result.sampleFrames,expectedSamples);
   requireValid(result.clippedSampleFrames===0,'Master clipping detected');
-  tool('ffmpeg',['-hide_banner','-v','error','-xerror','-err_detect','explode','-i',file,'-map','0:a:0','-c:a','pcm_s16le','-f','null','-']);
-  const log=tool('ffmpeg',['-hide_banner','-v','info','-xerror','-i',file,'-af',
+  if(!combineDecode)tool('ffmpeg',['-hide_banner','-v','error','-xerror','-err_detect','explode','-i',file,'-map','0:a:0','-c:a','pcm_s16le','-f','null','-']);
+  const log=tool('ffmpeg',['-hide_banner','-v','info','-xerror',...(combineDecode?['-err_detect','explode']:[]),'-i',file,
+    ...(combineDecode?['-map','0:a:0']:[]),'-af',
     'loudnorm=I=-16:TP=-1:LRA=11:print_format=json','-c:a','pcm_s16le','-f','null','-']).stderr;
   const match=/\{\s*"input_i"[\s\S]*?\}/.exec(log);
   const report=match?JSON.parse(match[0]):null;

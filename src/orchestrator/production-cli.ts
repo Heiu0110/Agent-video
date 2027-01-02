@@ -29,7 +29,7 @@ import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,rende
 import {loadRenderRequest} from '../skills/s07/input.ts';
 import {readParityPreview,renderedParity,structuralParity} from './creative-parity.ts';
 import type {Picture} from './creative-parity.ts';
-import {assertAutonomousAudioRights,autonomousAuthorization,autonomousIntake,autonomousReceipt,deliverAutonomous} from './autonomous-policy.ts';
+import {assertAutonomousAudioRights,autonomousAuthorization,autonomousIntake,autonomousReceipt,deliverAutonomous,localAudioResources} from './autonomous-policy.ts';
 import type {AutonomousAuthority} from './director-policy.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
@@ -119,6 +119,12 @@ function taskContext(runId:string,id:TaskId){
 function main() {
   const started=performance.now();
   const args = process.argv.slice(2);
+  if(args[0]==='resources'){
+    const [,catalog,usage,profile,mood]=args;
+    requireValid(args.length===5&&catalog&&usage&&profile&&mood,'Usage: resources <catalog.json> <usage> <profile> <mood>');
+    console.log(encode(localAudioResources(resolve('output'),JSON.parse(front(catalog)),usage,profile,mood)).trimEnd());
+    return;
+  }
   const policyArg = args.find(a => a.startsWith('--policy='));
   const preferenceArg=args.find(a=>a.startsWith('--preferences='));
   const scopeArg=args.find(a=>a.startsWith('--scope='));

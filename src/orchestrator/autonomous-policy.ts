@@ -46,11 +46,43 @@ export function autonomousIntake(runId:string,brief:Brief,scopeValue:Json,value:
 }
 
 export function assertAutonomousAudioRights(intake:ReturnType<typeof autonomousIntake>,asset:{sha256:string;source:string;license:string}){
-  requireValid(!(intake.usage==='COMMERCIAL'&&/non.?commercial|\bcc.by.nc\b|research only|omnivoice/i.test(asset.license+' '+asset.source)),
+  requireValid(!(intake.usage==='COMMERCIAL'&&/non.?commercial|\bcc.by.nc\b|research only|omnivoice|phi thương mại|không thương mại/i.test(asset.license+' '+asset.source)),
     'Restricted audio asset is outside the production usage scope');
   requireValid(intake.rights.some(r=>r.sha256===asset.sha256&&r.source===asset.source&&r.license===asset.license&&
     (r.usage===intake.usage||r.usage==='COMMERCIAL'&&intake.usage==='NONCOMMERCIAL')&&
     typeof r.evidence==='string'&&r.evidence.trim()),'Pinned audio rights evidence is missing');
+}
+
+/** Prepare candidate imports for the existing S06 plan and intake. This does not approve a cue. */
+export function localAudioResources(root:string,value:Json,usage:string,profile:string,mood:string){
+  requireValid((usage==='NONCOMMERCIAL'||usage==='COMMERCIAL')&&profile.trim()&&mood.trim(),'Resource selection requires usage, profile and mood');
+  const catalog=object(value,'Local audio catalog');
+  requireValid(catalog.version==='LOCAL-AUDIO-1.0','Unsupported local audio catalog');
+  const ids=new Set<string>();
+  const rows=list(catalog.assets,'Local audio assets').map(value=>{
+    const row=object(value,'Local audio asset');
+    const id=string(row.id,'Audio asset ID'),role=row.role;
+    requireValid(/^[a-z][a-z0-9-]{0,63}$/u.test(id)&&!ids.has(id)&&(role==='MUSIC'||role==='SFX'),'Invalid or duplicate audio resource');
+    ids.add(id);
+    const profiles=list(row.profiles,'Content profiles').map(v=>string(v,'Content profile'));
+    const moods=list(row.moods,'Audio moods').map(v=>string(v,'Audio mood'));
+    const grant=row.usage;
+    requireValid(grant==='COMMERCIAL'||grant==='NONCOMMERCIAL','Unknown audio usage grant');
+    if(!profiles.includes(profile)||grant==='NONCOMMERCIAL'&&usage==='COMMERCIAL')return null;
+    const file=string(row.file,'Audio resource locator'),hash=string(row.sha256,'Audio resource checksum');
+    const source=string(row.source,'Audio source'),license=string(row.license,'Audio license');
+    requireValid(typeof row.attribution==='string'&&row.attribution.trim(),'Explicit attribution or NONE is required');
+    const evidence=object(row.evidence,'Verified rights evidence pin');
+    const locator=string(evidence.file,'Rights evidence locator');
+    requireValid(hex.test(hash)&&/\.(wav|mp3)$/iu.test(file)&&sha256(readInput(root,file))===hash&&
+      typeof evidence.sha256==='string'&&sha256(readInput(root,locator))===evidence.sha256,'Local audio or rights evidence checksum mismatch');
+    const rights={sha256:hash,source,license,usage:grant,evidence:locator+'#sha256='+evidence.sha256,attribution:row.attribution};
+    assertAutonomousAudioRights({usage,rights:[rights],channel:'Biettuot',intakeSha256:''},rights);
+    return {role,moodMatch:moods.includes(mood),asset:{id,provider:'IMPORTED',file,sha256:hash,source,license},rights};
+  }).filter(row=>row!==null);
+  const music=rows.filter(r=>r.role==='MUSIC'&&r.moodMatch).sort((a,b)=>a.asset.id.localeCompare(b.asset.id))[0]??null;
+  const sfx=rows.filter(r=>r.role==='SFX');
+  return {music,sfx,fallback:music?null:'NARRATION_ONLY_IF_MUSIC_OPTIONAL'};
 }
 
 export function autonomousReceipt(creative:ReturnType<typeof creativePackage>,intake:ReturnType<typeof autonomousIntake>,value:Json){

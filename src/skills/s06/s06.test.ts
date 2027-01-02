@@ -12,13 +12,23 @@ import {checkAlignment} from '../s05/editorial.ts';
 import {renderCaptions,phrases} from './captions.ts';
 import {decodeWav,encodeWav,place,quantizeFrame,rate,stats} from './dsp.ts';
 import {validateTimingHandoff,requireStage,requireMappedShot} from './input.ts';
-import {checkAudioDuration,tool} from './media.ts';
+import {checkAudioDuration,inspectMaster,tool} from './media.ts';
 import {renderAsset} from './providers.ts';
 import {alignmentFeedback,checkCueWindow,compileAudio,mismatchDiagnostic} from './planner.ts';
 import {classifyAudioClaim,requiredCoverage,resolveVoiceClaim,verifyCoverageSignals} from './coverage.ts';
 import {audioRelease,checkAudioApproval,createS06,verifyFreezeReuse} from './executor.ts';
 import {approvedSoundDesign,soundDesignPreview} from './sound-design.ts';
 const digest='a'.repeat(64);
+
+test('combined voice decode and metering preserves strict QA evidence',t=>{
+  const root=mkdtempSync(join(tmpdir(),'voice-meter-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const file=join(root,'voice.wav'),frames=rate/2;
+  const pcm=Float32Array.from({length:frames*2},(_,i)=>0.1*Math.sin(2*Math.PI*440*Math.floor(i/2)/rate));
+  writeFileSync(file,encodeWav(pcm));
+  assert.deepEqual(inspectMaster(file,frames,true),inspectMaster(file,frames));
+  assert.throws(()=>inspectMaster(file,frames+1,true),/duration differs/);
+});
 
 test('final review candidate has no handoff and FINAL still requires matching approval',()=>{
   assert.deepEqual(audioRelease('FINAL',true,null),{state:'FINAL_CANDIDATE',
