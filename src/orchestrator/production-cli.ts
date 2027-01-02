@@ -12,7 +12,7 @@ import type {TaskId} from './production-plan.ts';
 import {canonical} from './runtime.ts';
 import type {Json} from './runtime.ts';
 import {creativeAuthorization, creativePackage, delegatedDecision, scopedTemplates,selectPolicy} from './director-policy.ts';
-import {bindFreezeAlignment,failureDisposition,scriptProposal,taskFingerprint} from './production-routing.ts';
+import {bindFreezeAlignment,durationPreflight,failureDisposition,scriptProposal,taskFingerprint} from './production-routing.ts';
 import {educationalDirection} from '../typography/planning.ts';
 import {resolveBindings} from './runtime-bindings.ts';
 import type {BindingProof} from './runtime-bindings.ts';
@@ -190,14 +190,14 @@ function main() {
     checkRequestFiles(scope!);
     return autonomousAuthorization(autonomousReceipt(creative,intake,selfReview),JSON.parse(front(authorizationFile)));
   })():null;
-  const plan = {policy, reference: brief.reference, metadata: brief.metadata,
+  const plan = {policy, reference: brief.reference, metadata: brief.metadata,durationPreflight:durationPreflight(brief,scope),
     requirements: brief.assessments, preflight: brief.status, tasks: graph,
     proposal,
     educationalGraphics:{mapped:education.mapped,suggestions:education.suggestions},
     ...(nativePackage?{nativePreviewStatus:nativePreview?'RENDERED':'REQUIRED_BEFORE_AUTHORIZATION'}:{}),
     ...(creative ? {creativeReviewPackage: creative} : {})};
   if (command === 'plan') {
-    console.log(encode(compact?{policy,preflight:brief.status,reference:brief.reference,tasks:graph,requirements:brief.assessments,
+    console.log(encode(compact?{policy,preflight:brief.status,reference:brief.reference,tasks:graph,requirements:brief.assessments,durationPreflight:plan.durationPreflight,
       nativePreviewStatus:plan.nativePreviewStatus,creativeReviewPackage:creative?{fingerprint:creative.fingerprint}:undefined}:plan).trimEnd());
     return;
   }
@@ -230,7 +230,7 @@ function main() {
     const qaResults: {id: TaskId; validation: Json}[] = [];
     const engineeringIssues: {task: TaskId; issue: string; gate: string; report?: Json; disposition?:ReturnType<typeof failureDisposition>}[] = [];
     const nativeRuns:{task:TaskId;runId:string;seconds:number;attempts:number|null;runtimeCacheHit:boolean}[]=[];
-    let coordinatorChildCalls=0,childOutputBytes=0;
+    let coordinatorChildCalls=0,childOutputBytes=0,renderedParitySeconds:number|null=null;
     const executeChild=(args:string[],timeout:number)=>{
       const child=spawnSync(process.execPath,args,{encoding:'utf8',windowsHide:true,timeout,maxBuffer:16*1024*1024});
       coordinatorChildCalls++;
@@ -550,8 +550,10 @@ function main() {
           completed.push({id, pin: entry.pin, reused});
           qaResults.push({id, validation: doc.validation ?? doc.receipt});
           if(id==='s07'&&nativePackage&&nativePreview&&parityInput){
+            const parityStart=performance.now();
             creativeParity=renderedParity(nativePackage,nativePreview,parityInput.preview,parityInput.final,
               string(entry.pin.file,'Final artifact'),string(doc.artifactSha256,'Final MP4 checksum'));
+            renderedParitySeconds=(performance.now()-parityStart)/1000;
             save('creative-parity.json',creativeParity);
             requireValid(creativeParity.status==='PASS','Creative parity '+creativeParity.status+'; see creative-parity.json');
           }
@@ -616,7 +618,7 @@ function main() {
       checkpoint:fromOutput(checkpoint),feedback:fromOutput(join(dir,'feedback.json')),metrics:fromOutput(join(dir,'context-metrics.json'))};
     const full=encode(feedback).trimEnd(), short=encode(summary).trimEnd();
     const byteCount=(value:string)=>Buffer.byteLength(value+'\n');
-    save('context-metrics.json',{coordinatorChildCalls,childOutputBytes,contextBytes:{full:byteCount(full),compact:byteCount(short),
+    save('context-metrics.json',{coordinatorChildCalls,childOutputBytes,renderedParitySeconds,contextBytes:{full:byteCount(full),compact:byteCount(short),
       emitted:byteCount(compact?short:full)},coordinatorCacheHits:summary.coordinatorCacheHits,
       runtimeSeconds:summary.elapsedSeconds,codexToolCalls:'NOT_MEASURED',subagentInvocations:'NOT_MEASURED',
       tokens:'NOT_MEASURED',quota:'NOT_MEASURED'});

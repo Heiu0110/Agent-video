@@ -101,19 +101,39 @@ export function compareRegions(a:Buffer,b:Buffer,regions:{id:string;x:number;y:n
   });
 }
 
-function frameReader(file:string,fps:number){
-  const cache=new Map<number,Buffer>();
-  return (frame:number)=>{
-    const previous=cache.get(frame);
-    if(previous)return previous;
+export function readParityFrames(file:string,frames:readonly number[],fps:number){
+  const sorted=[...new Set(frames)].sort((a,b)=>a-b);
+  need(Number.isFinite(fps)&&fps>0&&sorted.every(frame=>Number.isSafeInteger(frame)&&frame>=0),'Invalid anchor timebase or frame');
+  const decoded=new Map<number,Buffer>();
+  if(!sorted.length)return decoded;
+  const probe=spawnSync(resolvePreviewTool('ffprobe'),['-v','error','-select_streams','v:0','-show_packets','-show_streams',
+    '-show_entries','packet=pts_time:stream=start_time','-of','json',file],{encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:8*1024*1024});
+  let constantCadence=false;
+  if(probe.status===0){
+    const timing=JSON.parse(probe.stdout) as {streams?:{start_time?:string}[];packets?:{pts_time?:string}[]};
+    const start=Number(timing.streams?.[0]?.start_time);
+    const pts=(timing.packets??[]).map(p=>Number(p.pts_time)).sort((a,b)=>a-b);
+    constantCadence=start===0&&pts.length>sorted[sorted.length-1]&&pts.every((p,i)=>Math.abs(p-i/fps)<.00001);
+  }
+  // Unproven cadence uses the existing one-frame timestamp seek.
+  const frameBytes=width*height*3, windowFrames=constantCadence?300:1;
+  for(let offset=0;offset<sorted.length;){
+    const first=sorted[offset];
+    let end=offset+1;
+    while(end<sorted.length&&sorted[end]-first<windowFrames)end++;
+    const count=sorted[end-1]-first+1;
     const result=spawnSync(resolvePreviewTool('ffmpeg'),['-v','error','-xerror','-ss',
-      (Math.max(0,frame-.01)/fps).toFixed(8),'-i',file,'-map','0:v:0','-frames:v','1','-vf',
-      'scale=96:170:flags=area,format=rgb24','-c:v','rawvideo','-threads','1','-f','image2pipe','-'],
-    {windowsHide:true,timeout:20000,maxBuffer:1024*1024});
-    need(result.status===0&&result.stdout.length===width*height*3,'Cannot decode anchor '+frame);
-    cache.set(frame,result.stdout);
-    return result.stdout;
-  };
+      (Math.max(0,first-.01)/fps).toFixed(8),'-i',file,'-map','0:v:0','-frames:v',String(count),
+      '-vf','scale=96:170:flags=area,format=rgb24','-fps_mode','passthrough',
+      '-c:v','rawvideo','-threads','1','-f','image2pipe','-'],
+    {windowsHide:true,timeout:120000,maxBuffer:windowFrames*frameBytes+1024*1024});
+    need(result.status===0&&result.stdout.length===count*frameBytes,'Cannot decode anchor window starting at '+first);
+    for(;offset<end;offset++){
+      const frame=sorted[offset], start=(frame-first)*frameBytes;
+      decoded.set(frame,Buffer.from(result.stdout.subarray(start,start+frameBytes)));
+    }
+  }
+  return decoded;
 }
 
 export function readParityPreview(proof:Proof):Picture{
@@ -128,10 +148,12 @@ export function renderedParity(pkg:Package,proof:Proof,preview:Picture,final:Pic
   need(sha256(readInput(root,media))===finalSha256,'Production MP4 digest changed');
   const source=posix.join(posix.dirname(proof.file),'preview.mp4');
   need(sha256(readInput(root,source))===proof.receipt.mp4Sha256,'Preview MP4 digest changed');
+  const pairs=parityAnchors(pkg,preview,final,selection.shots);
   const fps=preview.motion.fpsNumerator/preview.motion.fpsDenominator;
-  const readA=frameReader(resolve(root,source),fps),readB=frameReader(resolve(root,media),fps);
+  const readA=readParityFrames(resolve(root,source),pairs.map(anchor=>anchor.preview-selection.startFrame),fps);
+  const readB=readParityFrames(resolve(root,media),pairs.map(anchor=>anchor.final),fps);
   const grid=Array.from({length:16},(_,i)=>({id:'tile-'+i,x:i%4*24,y:Math.floor(i/4)*42,w:24,h:i>=12?44:42}));
-  const anchors=parityAnchors(pkg,preview,final,selection.shots).map(anchor=>{
+  const anchors=pairs.map(anchor=>{
     const region=[...grid];
     const cue=preview.typography?.cues.find(c=>c.id===anchor.cue);
     if(cue){
@@ -146,7 +168,7 @@ export function renderedParity(pkg:Package,proof:Proof,preview:Picture,final:Pic
         opacity:Math.round(v.opacity*1000),reveal:Math.round(v.reveal*1000),placement:v.screen.map(n=>Math.round(n*1000))}))};
     });
     const visibleStateMatch=same(state(preview,anchor.preview),state(final,anchor.final));
-    const regions=compareRegions(readA(anchor.preview-selection.startFrame),readB(anchor.final),region);
+    const regions=compareRegions(readA.get(anchor.preview-selection.startFrame)!,readB.get(anchor.final)!,region);
     return {...anchor,visibleStateMatch,status:visibleStateMatch&&regions.every(r=>r.meanRgbError<=8)?'PASS':'FAIL',regions};
   });
   const status:ParityStatus=anchors.some(a=>a.status==='FAIL')?'FAIL':missed.length?'NOT_EVALUATED':'PASS';

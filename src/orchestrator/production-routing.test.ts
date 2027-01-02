@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {adaptScript} from './production-input.ts';
-import {scriptProposal,taskFingerprint,failureDisposition,bindFreezeAlignment} from './production-routing.ts';
+import {scriptProposal,taskFingerprint,failureDisposition,bindFreezeAlignment,durationPreflight} from './production-routing.ts';
 import {creativePackage,creativeAuthorization} from './director-policy.ts';
 
 const brief=adaptScript('lesson.txt',Buffer.from('Vocabulary: resilient.\n\nVí dụ: Minh thử lại.'));
+test('duration preflight flags an estimate without changing script or measured limits',()=>{
+ const scope={spoken:[{text:'One two three four five six seven eight nine ten'}],earlyVoice:{durationRangeSeconds:[1,3]}};
+ assert.deepEqual(durationPreflight(brief,scope),{source:'SPOKEN_TEXT_HEURISTIC',estimatedSpeechSeconds:4,softTargetSeconds:null,
+   measuredLimitsSeconds:[1,3],status:'POSSIBLE_OVERRUN',estimateIncludesPauses:false,authority:'ADVISORY_ONLY'});
+ assert.equal(durationPreflight(brief).status,'NOT_ASSESSED');
+ const declared={...brief,metadata:{...brief.metadata,voicePlan:{estimatedSeconds:2}}};
+ assert.equal(durationPreflight(declared,scope).source,'DECLARED');
+ assert.equal(durationPreflight(declared,scope).status,'WITHIN_UPPER_ESTIMATE');
+ const soft={...declared,metadata:{...declared.metadata,productionBrief:{targetDurationSeconds:1}}};
+ assert.equal(durationPreflight(soft).softTargetSeconds,1);
+ assert.equal(durationPreflight(soft).measuredLimitsSeconds,null);
+ assert.equal(durationPreflight(soft).status,'POSSIBLE_OVERRUN');
+});
 test('script-only proposal retains exact excerpts and distinguishes proposed route from verified readiness',()=>{
  const p=scriptProposal(brief,{}, {visualStyle:'Original illustration'});
  assert.equal(p.genre,'VOCABULARY');

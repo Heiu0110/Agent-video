@@ -9,6 +9,30 @@ import type {Genre} from '../skills/s05/intelligence.ts';
 import {dependencies,productionTasks,taskIds} from './production-plan.ts';
 import type {Brief,TaskId} from './production-plan.ts';
 
+export function durationPreflight(brief:Brief,scope?:Json){
+  const voice=object(brief.metadata.voicePlan??{},'Voice plan');
+  const declared=voice.estimatedSeconds;
+  const scoped=object(scope??{},'Production scope');
+  const early=object(scoped.earlyVoice??{},'Early Voice settings');
+  const range=early.durationRangeSeconds;
+  const measuredLimits=Array.isArray(range)&&range.length===2&&range.every(v=>typeof v==='number'&&Number.isFinite(v))
+    ?range as [number,number]:null;
+  const spoken=Array.isArray(scoped.spoken)?scoped.spoken.flatMap(v=>{
+    const text=object(v,'Spoken cue').text;
+    return typeof text==='string'?[text]:[];
+  }):[];
+  const words=spoken.join(' ').match(/[\p{L}\p{N}]+/gu)?.length??0;
+  const source=typeof declared==='number'&&Number.isFinite(declared)&&declared>0?'DECLARED':
+    words?'SPOKEN_TEXT_HEURISTIC':'NOT_AVAILABLE';
+  const estimate=source==='DECLARED'?declared as number:words?Math.ceil(words/2.5):null;
+  const target=object(brief.metadata.productionBrief??{},'Production brief').targetDurationSeconds;
+  const softTargetSeconds=typeof target==='number'&&Number.isFinite(target)&&target>0?target:null;
+  const upper=measuredLimits?.[1]??softTargetSeconds;
+  return {source,estimatedSpeechSeconds:estimate,softTargetSeconds,measuredLimitsSeconds:measuredLimits,
+    status:estimate===null||upper===null?'NOT_ASSESSED':estimate>upper?'POSSIBLE_OVERRUN':'WITHIN_UPPER_ESTIMATE',
+    estimateIncludesPauses:false,authority:'ADVISORY_ONLY'};
+}
+
 export function taskFingerprint(id:TaskId,request:Json,pins:Partial<Record<TaskId,Json>>,mode:'ENGINEERING'|'DIRECTOR'|'AUTONOMOUS_PRODUCTION'){
   const upstream=dependencies(id).map(dep=>{
     const pin=pins[dep];
