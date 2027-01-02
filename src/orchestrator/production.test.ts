@@ -18,6 +18,7 @@ import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,nativ
 import {nativePreviewFixture} from './native-preview.fixture.ts';
 import {compareRegions,parityAnchors,structuralParity} from './creative-parity.ts';
 import type {Picture} from './creative-parity.ts';
+import {assertAutonomousAudioRights,autonomousIntake,autonomousReceipt,autonomousAuthorization,deliverAutonomous} from './autonomous-policy.ts';
 
 const text = 'The seed rolls downhill.';
 const brief = adaptScript('script.md', Buffer.from(text));
@@ -190,6 +191,16 @@ test('Native preview approval binds run, recipe, renderer, scope and evidence ev
   const bound=creativePackage(run,input,{}, {},fixture.scope,preview);
   const approval={decision:'APPROVE_AND_DELEGATE',reviewer:'fixture',fingerprint:bound.fingerprint};
   assert.equal(creativeAuthorization(bound,approval)?.fingerprint,bound.fingerprint);
+  const intake=autonomousIntake(run,input,fixture.scope,{version:'AUTONOMOUS-INTAKE-1.0',runId:run,
+    scriptSha256:sha256(input.script),ownerRequestSha256:sha256('Fixture only'),channel:'English',usage:'NONCOMMERCIAL'});
+  const review={previewReceiptSha256:preview.sha256,observations:[{shot:fixture.shotKey,frame:43,
+    observation:'Fixture review record for contract test',decision:'ACCEPT'}]};
+  const receiptAuto=autonomousReceipt(bound,intake,review);
+  const authority=autonomousAuthorization(receiptAuto,receiptAuto);
+  assert.equal(delegatedDecision('s02',authority,bound.fingerprint,{}).native.reviewer,'AUTONOMOUS_SYSTEM');
+  assert.throws(()=>autonomousAuthorization(receiptAuto,{...receiptAuto,runId:'wrong'}),/stale or outside/);
+  assert.throws(()=>autonomousReceipt(bound,intake,{...review,observations:[]}),/acceptance evidence/);
+  assert.throws(()=>autonomousReceipt(bound,intake,{...review,previewReceiptSha256:'other'}),/stale/);
   const bare=creativePackage(run,input,{}, {},fixture.scope);
   assert.throws(()=>creativeAuthorization(bare,{...approval,fingerprint:bare.fingerprint}),/rendered preview receipt/);
   assert.throws(()=>loadNativePreview('other-run',pkg,locator,root),/different package or run/);
@@ -251,12 +262,43 @@ test('Director uses native S01 validation after explicit consent and reuses its 
   assert.equal(run('consent.json').status, 'WAITING_CREATIVE_APPROVAL');
 });
 
-test('Director routing preserves Engineering defaults and rejects unknown policies', () => {
+test('Ordinary production defaults autonomous and explicit policies remain available', () => {
   const director = asPackage({...spp, productionHandoff: {policy: 'DIRECTOR'}});
-  assert.equal(selectPolicy(brief), 'ENGINEERING');
+  assert.equal(selectPolicy(brief), 'AUTONOMOUS_PRODUCTION');
   assert.equal(selectPolicy(director), 'DIRECTOR');
   assert.equal(selectPolicy(director, 'ENGINEERING'), 'ENGINEERING');
   assert.throws(() => selectPolicy(brief, 'PRODUCTION'), /Unsupported production policy/);
+});
+
+test('Autonomous intake requires a native chain and preserves voice and asset restrictions',()=>{
+  const fixture=nativePreviewFixture();
+  const input=asPackage({...fixture.spp,productionBrief:{...fixture.spp.productionBrief,contentProfile:'KNOWLEDGE_DISCOVERY'}});
+  const data={version:'AUTONOMOUS-INTAKE-1.0',runId:'probe',scriptSha256:sha256(input.script),
+    ownerRequestSha256:sha256('fixture'),usage:'NONCOMMERCIAL'};
+  assert.equal(autonomousIntake('probe',input,fixture.scope,data).channel,'Biettuot');
+  assert.throws(()=>autonomousIntake('other',input,fixture.scope,data),/does not match/);
+  assert.throws(()=>autonomousIntake('probe',input,{...fixture.scope,recipes:{}},data),/complete native recipe chain/);
+  assert.throws(()=>autonomousIntake('probe',input,{...fixture.scope,earlyVoice:{voiceId:'CUSTOM_VN_F01'}},
+    {...data,usage:'COMMERCIAL'}),/Custom voice requires noncommercial/);
+  const intake=autonomousIntake('probe',input,fixture.scope,{...data,usage:'COMMERCIAL'});
+  const asset={sha256:sha256('asset'),source:'fixture origin',license:'CC0'};
+  assert.throws(()=>assertAutonomousAudioRights(intake,asset),/rights evidence/);
+  assert.throws(()=>assertAutonomousAudioRights(intake,{...asset,license:'CC BY-NC'}),/Restricted audio/);
+  assert.doesNotThrow(()=>assertAutonomousAudioRights({...intake,rights:[{...asset,usage:'COMMERCIAL',evidence:'Fixture license'}]},asset));
+});
+
+test('Autonomous local delivery needs parity, exact bytes and a free or identical destination',t=>{
+  const root=mkdtempSync(join(tmpdir(),'autonomous-delivery-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const digest=sha256('media');
+  writeFileSync(join(root,'source.mp4'),'media');
+  for(const status of ['FAIL','NOT_EVALUATED'])assert.throws(()=>deliverAutonomous(root,'English','probe','source.mp4',digest,{status}),/parity PASS/);
+  const delivered=deliverAutonomous(root,'English','probe','source.mp4',digest,{status:'PASS'});
+  assert.equal(delivered.file,'Kho Video/English/probe.mp4');
+  assert.deepEqual(deliverAutonomous(root,'English','probe','source.mp4',digest,{status:'PASS'}),delivered);
+  writeFileSync(join(root,'source.mp4'),'another');
+  assert.throws(()=>deliverAutonomous(root,'English','probe','source.mp4',sha256('another'),{status:'PASS'}),/conflicts/);
+  assert.equal(readFileSync(join(root,delivered.file),'utf8'),'media');
 });
 
 test('Director consent binds script, creative scope, media, and production run', () => {
@@ -333,7 +375,7 @@ test('real S01 executor blocks unapproved input and coordinator exports feedback
   mkdirSync(join(cwd, 'output'));
   writeFileSync(join(cwd, 'script.txt'), text);
   const cli = fileURLToPath(new URL('./production-cli.ts', import.meta.url));
-  const run = () => spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, 'run', 'test', 'script.txt'],
+  const run = () => spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, 'run', 'test', 'script.txt','--policy=ENGINEERING'],
     {cwd, encoding: 'utf8', windowsHide: true});
   const first = run();
   assert.equal(first.status, 0, first.stderr);

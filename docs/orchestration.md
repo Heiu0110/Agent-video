@@ -102,3 +102,17 @@ Dừng run tại lỗi nghiêm trọng về toàn vẹn, quyền hoặc xung đ�
 ## Director preflight R10.8
 
 Xem [Director E2E và cổng production](director-r108.md) để lập đề xuất từ script, kiểm creative approval, xác minh lifecycle S05–S06 và phục hồi theo task.
+
+## R11.6b · Autonomous native production
+
+Use AUTONOMOUS_PRODUCTION for an ordinary Owner request for a complete video. ENGINEERING and DIRECTOR remain explicitly selectable. Review-only work and single-stage work retain their requested stopping point. The Master authors the bounded native recipes from the requested script and uses the same Coordinator and native executors.
+
+1. Record an AUTONOMOUS-INTAKE-1.0 JSON with runId, scriptSha256, ownerRequestSha256 (hash of the actual request), explicit usage (NONCOMMERCIAL or COMMERCIAL), optional channel (Biettuot or English) and verified rights entries. Inferred channel is based on contentProfile; ambiguous profiles require an explicit channel. Asset attestations contain sha256, source, license, usage and evidence. Commercial voice attestations contain voiceId, usage and evidence. Master verifies the evidence before recording an attestation. Custom voices still require noncommercial use in both intake and voice plan.
+2. Author the SPP native creative package and bounded scope. Use Early Voice with explicit casting for required narration. Omit optional music that lacks a verified eligible asset. Prepare one native preview with required component coverage.
+3. Inspect representative frames and motion. In a self-review JSON, record previewReceiptSha256 and observations with shot, frame (global frame), observation and decision ACCEPT for the reviewed shots. This is system evidence. Use the existing renderer and mandatory technical preview gates.
+4. Run the Coordinator authorize command to emit a native internal authorization receipt. Use the same run ID and exact script, scope, intake, native preview locator and self-review file for run. The receipt binds those inputs without a separate Owner fingerprint confirmation or human acceptance.
+5. Resume the same request when inputs are unchanged. If recovery modifies approved recipe or media, rebuild affected evidence and issue a matching internal receipt only within original scope. Runtime handles its bounded transient retry budget. Revalidate parity before local delivery. Escalate rights, material script changes, missing permissions/inputs, or mandatory QA failure beyond bounded recovery.
+
+CLI commands use the existing production:run entry point. Supply --scope and --intake for preview. Supply --scope, --intake, --preview-receipt and --self-review for authorize and run. The run positionals are run ID, SPP, requests JSON (use {} for no late bindings) and authorization receipt JSON. Save the output of authorize as the receipt, using the direct Node CLI or npm silent mode for plain JSON.
+
+Final output remains REVIEW_CANDIDATE with humanPlaybackApproved false and productionReady false. Deliver a checksum-verified MP4 to output/Kho Video/<channel>/<runId>.mp4 after native technical QA and complete rendered parity. An identical destination is idempotent; a conflicting destination blocks. Work files and evidence stay under the existing native locations. No external publication is performed.

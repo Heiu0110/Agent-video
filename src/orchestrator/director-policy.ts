@@ -12,8 +12,8 @@ export const directorVersion = 'DIRECTOR-1.0';
 export function selectPolicy(brief: Brief, explicit?: string) {
   const instruction = brief.metadata.productionHandoff;
   const selected = explicit ?? (instruction && typeof instruction === 'object' && !Array.isArray(instruction)
-    ? instruction.policy : undefined) ?? 'ENGINEERING';
-  requireValid(selected === 'DIRECTOR' || selected === 'ENGINEERING', 'Unsupported production policy');
+    ? instruction.policy : undefined) ?? 'AUTONOMOUS_PRODUCTION';
+  requireValid(selected === 'DIRECTOR' || selected === 'ENGINEERING' || selected === 'AUTONOMOUS_PRODUCTION', 'Unsupported production policy');
   return selected;
 }
 
@@ -84,11 +84,15 @@ export function creativeAuthorization(expected: ReturnType<typeof creativePackag
   return {kind: 'HUMAN_CREATIVE_APPROVAL', reviewer: approval.reviewer.trim(), fingerprint: expected.fingerprint};
 }
 
-export function delegatedDecision(id: TaskId, authorization: NonNullable<ReturnType<typeof creativeAuthorization>>,
+export type AutonomousAuthority = {kind:'AUTONOMOUS_EXECUTION';fingerprint:string;intakeSha256:string};
+
+export function delegatedDecision(id: TaskId, authorization: NonNullable<ReturnType<typeof creativeAuthorization>> | AutonomousAuthority,
   fingerprint: Json, evidence: Json, reuse = false) {
   requireValid(id !== 's07', 'Human playback cannot be delegated');
   requireValid(typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint), 'Native review fingerprint is invalid');
-  return {kind: reuse ? 'APPROVAL_REUSE' : 'DELEGATED_CREATIVE_DECISION', task: id, fingerprint,
+  const autonomous=authorization.kind==='AUTONOMOUS_EXECUTION';
+  return {kind: autonomous ? (reuse?'INTERNAL_ACCEPTANCE_REUSE':'INTERNAL_ACCEPTANCE') :
+    reuse ? 'APPROVAL_REUSE' : 'DELEGATED_CREATIVE_DECISION', task: id, fingerprint,
     authority: authorization, evidence,
-    native: {reviewer: 'DIRECTOR_DELEGATE', fingerprint}};
+    native: {reviewer: autonomous?'AUTONOMOUS_SYSTEM':'DIRECTOR_DELEGATE', fingerprint}};
 }

@@ -29,6 +29,8 @@ import {checkNativePreviewAssets,checkNativePreviewOrder,loadNativePreview,rende
 import {loadRenderRequest} from '../skills/s07/input.ts';
 import {readParityPreview,renderedParity,structuralParity} from './creative-parity.ts';
 import type {Picture} from './creative-parity.ts';
+import {assertAutonomousAudioRights,autonomousAuthorization,autonomousIntake,autonomousReceipt,deliverAutonomous} from './autonomous-policy.ts';
+import type {AutonomousAuthority} from './director-policy.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
 type Journal = Partial<Record<TaskId, Entry>>;
@@ -95,13 +97,15 @@ function main() {
   const scopeArg=args.find(a=>a.startsWith('--scope='));
   const receiptArg=args.find(a=>a.startsWith('--preview-receipt='));
   const shotsArg=args.find(a=>a.startsWith('--preview-shots='));
+  const intakeArg=args.find(a=>a.startsWith('--intake='));
+  const selfReviewArg=args.find(a=>a.startsWith('--self-review='));
   const [command, runId, source, requests, authorizationFile, ...extra] =
-    args.filter(a=>![policyArg,preferenceArg,scopeArg,receiptArg,shotsArg].includes(a));
+    args.filter(a=>![policyArg,preferenceArg,scopeArg,receiptArg,shotsArg,intakeArg,selfReviewArg].includes(a));
   if (command === 'profile' && !runId) {
     console.log(encode(capabilityProfile).trimEnd());
     return;
   }
-  requireValid((command === 'plan' || command === 'run'||command==='preview') && runId && /^[a-z0-9][a-z0-9-]{0,47}$/.test(runId) &&
+  requireValid((command === 'plan' || command === 'run'||command==='preview'||command==='authorize') && runId && /^[a-z0-9][a-z0-9-]{0,47}$/.test(runId) &&
     source && !extra.length, 'Usage: production:run -- (plan|run|preview) <run-id> <script.txt|.md|.json> [requests.json], or profile');
   const brief = adaptScript(basename(source), readFileSync(source));
   const submitted = requests ? object(JSON.parse(front(requests)), 'Engineering requests') : {};
@@ -112,11 +116,15 @@ function main() {
   requireValid(Object.keys(templates).every(key => taskIds.some(id => id === key)), 'Unknown production task request');
   const graph = taskIds.map(id => ({id, skill: productionTasks[id].skill, dependencies: dependencies(id), gate: productionTasks[id].gate}));
   const policy = selectPolicy(brief, policyArg?.slice('--policy='.length));
-  requireValid(!authorizationFile || policy === 'DIRECTOR', 'Creative authorization requires DIRECTOR');
-  requireValid(scope===undefined||policy==='DIRECTOR','Scoped delegation requires DIRECTOR');
+  const autonomous=policy==='AUTONOMOUS_PRODUCTION';
+  requireValid(!authorizationFile || policy !== 'ENGINEERING', 'Creative authorization requires bounded production');
+  requireValid(scope===undefined||policy!=='ENGINEERING','Scoped delegation requires bounded production');
+  requireValid(!intakeArg||autonomous,'Autonomous intake requires AUTONOMOUS_PRODUCTION');
   const preferences=preferenceArg ? JSON.parse(front(preferenceArg.slice('--preferences='.length))) as Json : {};
   const proposal={...scriptProposal(brief,templates,preferences),productionProfiles:productionProfilePlan(brief.script,brief.metadata)};
   const nativePackage=nativeCreative(brief,scope,policy);
+  const intake=intakeArg?autonomousIntake(runId,brief,scope!,JSON.parse(front(intakeArg.slice('--intake='.length)))):undefined;
+  if(autonomous&&command!=='plan')requireValid(nativePackage&&intake,'Autonomous production requires bounded native recipes and intake');
   requireValid(!receiptArg||nativePackage&&command!=='preview','Preview receipt requires a native package plan or run');
   requireValid(!shotsArg||command==='preview','Preview shots are only accepted by the preview command');
   if(command==='preview'){
@@ -131,7 +139,20 @@ function main() {
     return;
   }
   const nativePreview=receiptArg&&nativePackage?loadNativePreview(runId,nativePackage,receiptArg.slice('--preview-receipt='.length)):undefined;
-  const creative = policy === 'DIRECTOR' ? creativePackage(runId, brief, templates, preferences,scope,nativePreview) : null;
+  const creative = policy !== 'ENGINEERING' ? creativePackage(runId, brief, templates, preferences,scope,nativePreview) : null;
+  const selfReview=selfReviewArg?JSON.parse(front(selfReviewArg.slice('--self-review='.length))) as Json:undefined;
+  if(command==='authorize'){
+    requireValid(autonomous&&intake&&creative&&selfReview&&brief.status==='READY'&&!authorizationFile,'Autonomous authorization requires ready intake and native preview review');
+    checkRequestFiles(templates);
+    checkRequestFiles(scope!);
+    console.log(encode(autonomousReceipt(creative,intake,selfReview)).trimEnd());
+    return;
+  }
+  const autoAuthority=autonomous&&command==='run'?(()=>{
+    requireValid(creative&&intake&&selfReview&&authorizationFile&&brief.status==='READY','Autonomous production requires a verified authorization receipt and native self-review');
+    checkRequestFiles(scope!);
+    return autonomousAuthorization(autonomousReceipt(creative,intake,selfReview),JSON.parse(front(authorizationFile)));
+  })():null;
   const plan = {policy, reference: brief.reference, metadata: brief.metadata,
     requirements: brief.assessments, preflight: brief.status, tasks: graph,
     proposal,
@@ -178,10 +199,11 @@ function main() {
     const runtimeBindings:Partial<Record<TaskId,BindingProof[]>>={};
     let earlyVoice:ReturnType<typeof measureEarlyVoice>|undefined;
     let status: string = brief.status;
-    let authority: ReturnType<typeof creativeAuthorization> = null;
+    let authority: ReturnType<typeof creativeAuthorization> | AutonomousAuthority = autoAuthority;
+    let localDelivery: ReturnType<typeof deliverAutonomous> | null = null;
     let creativeIssue: string | null = null;
     let creativeParity:Record<string,Json>|undefined=nativePackage?{status:'NOT_EVALUATED'}:undefined;
-    if (creative && brief.status === 'READY') {
+    if (creative && brief.status === 'READY' && !autonomous) {
       try {
         checkRequestFiles(templates);
         authority = creativeAuthorization(creative, authorizationFile ? JSON.parse(front(authorizationFile)) : undefined);
@@ -315,7 +337,7 @@ function main() {
                   (directions.audioFingerprint===undefined||directions.audioFingerprint===audio.reviewFingerprint),
                   'Delegated typography dependency pin mismatch');
                 const direction={...directions,pictureSha256:receipt.sourceVideoSha256,audioFingerprint:audio.reviewFingerprint};
-                request.typography={direction,approval:{reviewer:'DIRECTOR_DELEGATE',fingerprint:sha256(canonical(direction)),
+                request.typography={direction,approval:{reviewer:autonomous?'AUTONOMOUS_SYSTEM':'DIRECTOR_DELEGATE',fingerprint:sha256(canonical(direction)),
                   creativeFingerprint:authority.fingerprint}};
               }
             }
@@ -331,6 +353,17 @@ function main() {
             requireValid(realpathSync(file) === file && canonical(JSON.parse(front(file))) === canonical(body), 'Request snapshot differs');
             return file;
           };
+          if(intake&&(id==='s06-provisional'||id==='s06-final')){
+            const audioPlan=object(request.plan,'Autonomous audio plan');
+            const measuredWavs=new Set(earlyVoice?.document.segments.map(s=>canonical(s.wav))??[]);
+            for(const value of list(audioPlan.assets??[],'Autonomous audio assets')){
+              const asset=object(value,'Autonomous audio asset');
+              requireValid(asset.provider==='IMPORTED','Autonomous audio requires pinned imported assets');
+              const hash=string(asset.sha256,'Autonomous audio SHA-256');
+              if(!measuredWavs.has(canonical(asset)))assertAutonomousAudioRights(intake,{sha256:hash,
+                source:string(asset.source,'Audio source'),license:string(asset.license,'Audio license')});
+            }
+          }
           let parityInput:{preview:Picture;final:Picture}|undefined;
           if(id==='s07'&&nativePackage&&nativePreview){
             const input=loadRenderRequest(snapshot(request,''));
@@ -483,6 +516,13 @@ function main() {
             save('creative-parity.json',creativeParity);
             requireValid(creativeParity.status==='PASS','Creative parity '+creativeParity.status+'; see creative-parity.json');
           }
+          if(id==='s07'&&intake){
+            requireValid(doc.stage==='REVIEW_CANDIDATE'&&doc.productionReady===false&&doc.approval===null&&doc.render==='PASS',
+              'Autonomous delivery requires a native review candidate without human approval');
+            localDelivery=deliverAutonomous(resolve('output'),intake.channel,runId,
+              posix.join(posix.dirname(string(entry.pin.file,'Final artifact')),'final-video.mp4'),
+              string(doc.artifactSha256,'Final MP4 checksum'),creativeParity!);
+          }
           status = id === 's07' ? 'REVIEW_CANDIDATE' : 'WAITING_INPUT';
         } catch (error) {
           if(creativeParity?.status==='NOT_EVALUATED'&&id!=='s01'){
@@ -514,7 +554,8 @@ function main() {
     const feedback = {version: 'PFR-1.0', script: brief.reference, capabilityProfileVersion: capabilityProfile.version,
       ...(nativePackage?{nativeCreativePackage:{revision:nativePackage.revision,checksum:nativePackage.checksum,
         identityChecks:'RECIPE_AND_ARTIFACT_HANDOFF',renderedParity:creativeParity?.status??'NOT_EVALUATED'},creativeParity}:{}),
-      ...(creative ? {productionPolicy: policy, creativeApproval: authority, creativeIssue,
+      ...(creative ? {productionPolicy: policy,...(autonomous?{autonomousAuthorization:authority,localDelivery,
+        humanPlaybackApproved:false,creativeSelfReview:'INTERNAL_ACCEPTANCE_RECORDED'}:{creativeApproval:authority}), creativeIssue,
         creativeReviewFingerprint: creative.fingerprint, delegatedDecisions: decisions,
         humanPlayback: status === 'REVIEW_CANDIDATE' ? 'PENDING' : 'NOT_RUN'} : {}),
       status, completedTasks: completed, missingCapabilities, scriptIssues, engineeringIssues,

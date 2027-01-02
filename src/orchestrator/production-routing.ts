@@ -9,7 +9,7 @@ import type {Genre} from '../skills/s05/intelligence.ts';
 import {dependencies,productionTasks,taskIds} from './production-plan.ts';
 import type {Brief,TaskId} from './production-plan.ts';
 
-export function taskFingerprint(id:TaskId,request:Json,pins:Partial<Record<TaskId,Json>>,mode:'ENGINEERING'|'DIRECTOR'){
+export function taskFingerprint(id:TaskId,request:Json,pins:Partial<Record<TaskId,Json>>,mode:'ENGINEERING'|'DIRECTOR'|'AUTONOMOUS_PRODUCTION'){
   const upstream=dependencies(id).map(dep=>{
     const pin=pins[dep];
     requireValid(pin!==undefined,'Missing task fingerprint dependency: '+dep);

@@ -36,7 +36,8 @@ export function nativeCreative(brief:Brief, scope:Json|undefined, policy:string)
   if(notes===undefined)return undefined;
   const value=object(notes,'SPP source notes').nativeCreativePackage;
   if(value===undefined)return undefined;
-  requireValid(policy==='DIRECTOR'&&scope!==undefined,'Native creative package requires a bounded DIRECTOR scope');
+  requireValid((policy==='DIRECTOR'||policy==='AUTONOMOUS_PRODUCTION')&&scope!==undefined,
+    'Native creative package requires a bounded production scope');
   const manifest=object(value,'Native creative manifest');
   requireValid(manifest.version==='NATIVE-CREATIVE-1.0'&&typeof manifest.revision==='number'&&
     Number.isSafeInteger(manifest.revision)&&manifest.revision>0,'Invalid native creative manifest version or revision');
