@@ -34,6 +34,7 @@ import type {AutonomousAuthority} from './director-policy.ts';
 
 type Entry = {fingerprint: string; pin: Record<string, Json>; requestFile?: string; requestSha256?:string};
 type Journal = Partial<Record<TaskId, Entry>>;
+type Checkpoint = {sha256:string;payload:{version:number;runId:string;tasks:Journal}};
 const encode = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 const front = (name: string) => readFileSync(name, 'utf8');
 const fromOutput = (path: string) => relative(resolve('output'), resolve(path)).replaceAll('\\', '/');
@@ -89,6 +90,32 @@ function checkRequestFiles(value: Json): void {
   Object.values(value).forEach(checkRequestFiles);
 }
 
+function parseCheckpoint(bytes:string,runId:string):Checkpoint{
+  const envelope=JSON.parse(bytes) as Checkpoint;
+  requireValid(envelope?.payload&&sha256(canonical(envelope.payload))===envelope.sha256&&
+    envelope.payload.runId===runId&&envelope.payload.version===1,'Invalid production checkpoint');
+  return envelope;
+}
+
+function taskContext(runId:string,id:TaskId){
+  const root=resolve('output');
+  const checkpoint='production/'+runId+'/checkpoint.json';
+  // Read through the output path guard before trusting any pinned locator.
+  const envelope=parseCheckpoint(readInput(root,checkpoint).toString('utf8'),runId);
+  const task=productionTasks[id];
+  const upstream=dependencies(id).map(key=>{
+    const entry=envelope.payload.tasks[key];
+    if(!entry)return {task:key,status:'MISSING'};
+    const doc=verifyPin(key,entry.pin);
+    requireValid(handoff(key,doc),'Invalid upstream handoff: '+key);
+    return {task:key,status:'VERIFIED',pin:entry.pin};
+  });
+  return {version:'TASK-CONTEXT-1.0',runId,task:id,role:task.skill,artifact:task.kind,gate:task.gate,
+    checkpoint:{file:checkpoint,sha256:envelope.sha256},upstream,ready:upstream.every(p=>p.status==='VERIFIED'),
+    executionAuthority:'MASTER_ONLY',scratch:'output/production-scratch/'+runId+'/'+id+'/',
+    acceptance:'Use exact upstream pins and report QA evidence; return proposed outputs to Master.'};
+}
+
 function main() {
   const started=performance.now();
   const args = process.argv.slice(2);
@@ -99,13 +126,22 @@ function main() {
   const shotsArg=args.find(a=>a.startsWith('--preview-shots='));
   const intakeArg=args.find(a=>a.startsWith('--intake='));
   const selfReviewArg=args.find(a=>a.startsWith('--self-review='));
+  const taskArg=args.find(a=>a.startsWith('--task='));
+  const compact=args.includes('--compact');
   const [command, runId, source, requests, authorizationFile, ...extra] =
-    args.filter(a=>![policyArg,preferenceArg,scopeArg,receiptArg,shotsArg,intakeArg,selfReviewArg].includes(a));
+    args.filter(a=>![policyArg,preferenceArg,scopeArg,receiptArg,shotsArg,intakeArg,selfReviewArg,taskArg,'--compact'].includes(a));
+  const validRun=!!runId&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(runId);
+  if(command==='context'){
+    const id=taskArg?.slice('--task='.length) as TaskId|undefined;
+    requireValid(validRun&&!source&&id&&Object.hasOwn(productionTasks,id),'Usage: context <run-id> --task=<task-id>');
+    console.log(encode(taskContext(runId,id)).trimEnd());
+    return;
+  }
   if (command === 'profile' && !runId) {
     console.log(encode(capabilityProfile).trimEnd());
     return;
   }
-  requireValid((command === 'plan' || command === 'run'||command==='preview'||command==='authorize') && runId && /^[a-z0-9][a-z0-9-]{0,47}$/.test(runId) &&
+  requireValid(!taskArg&&(command === 'plan' || command === 'run'||command==='preview'||command==='authorize') && validRun &&
     source && !extra.length, 'Usage: production:run -- (plan|run|preview) <run-id> <script.txt|.md|.json> [requests.json], or profile');
   const brief = adaptScript(basename(source), readFileSync(source));
   const submitted = requests ? object(JSON.parse(front(requests)), 'Engineering requests') : {};
@@ -133,8 +169,9 @@ function main() {
     const compiled=compileNativePreview(brief,scope,templates,nativePackage,shotsArg.slice('--preview-shots='.length).split(','));
     const preview=renderNativePreview(runId,nativePackage,compiled);
     const {file,sha256:checksum,receipt}=preview;
+    const review=creativePackage(runId,brief,templates,preferences,scope,{file,sha256:checksum,receipt});
     console.log(encode({nativePreview:{file,sha256:checksum,cacheHit:preview.cacheHit},
-      creativeReviewPackage:creativePackage(runId,brief,templates,preferences,scope,{file,sha256:checksum,receipt}),
+      creativeReviewPackage:compact?{fingerprint:review.fingerprint}:review,
       productionReady:false}).trimEnd());
     return;
   }
@@ -160,7 +197,8 @@ function main() {
     ...(nativePackage?{nativePreviewStatus:nativePreview?'RENDERED':'REQUIRED_BEFORE_AUTHORIZATION'}:{}),
     ...(creative ? {creativeReviewPackage: creative} : {})};
   if (command === 'plan') {
-    console.log(encode(plan).trimEnd());
+    console.log(encode(compact?{policy,preflight:brief.status,reference:brief.reference,tasks:graph,requirements:brief.assessments,
+      nativePreviewStatus:plan.nativePreviewStatus,creativeReviewPackage:creative?{fingerprint:creative.fingerprint}:undefined}:plan).trimEnd());
     return;
   }
   const dir = resolve('output/production', runId);
@@ -170,11 +208,7 @@ function main() {
   writeFileSync(lock, String(process.pid), {flag: 'wx'});
   try {
     const checkpoint = join(dir, 'checkpoint.json');
-    const envelope = existsSync(checkpoint) ? JSON.parse(front(checkpoint)) : null;
-    if (envelope) {
-      requireValid(sha256(canonical(envelope.payload)) === envelope.sha256 &&
-        envelope.payload.runId === runId && envelope.payload.version === 1, 'Invalid production checkpoint');
-    }
+    const envelope = existsSync(checkpoint) ? parseCheckpoint(front(checkpoint),runId) : null;
     const journal: Journal = envelope?.payload.tasks ?? {};
     const save = (file: string, data: unknown) => {
       const path = join(dir, file), tmp = path + '.' + randomUUID() + '.tmp';
@@ -196,6 +230,13 @@ function main() {
     const qaResults: {id: TaskId; validation: Json}[] = [];
     const engineeringIssues: {task: TaskId; issue: string; gate: string; report?: Json; disposition?:ReturnType<typeof failureDisposition>}[] = [];
     const nativeRuns:{task:TaskId;runId:string;seconds:number;attempts:number|null;runtimeCacheHit:boolean}[]=[];
+    let coordinatorChildCalls=0,childOutputBytes=0;
+    const executeChild=(args:string[],timeout:number)=>{
+      const child=spawnSync(process.execPath,args,{encoding:'utf8',windowsHide:true,timeout,maxBuffer:16*1024*1024});
+      coordinatorChildCalls++;
+      childOutputBytes+=Buffer.byteLength(child.stdout??'')+Buffer.byteLength(child.stderr??'');
+      return child;
+    };
     const runtimeBindings:Partial<Record<TaskId,BindingProof[]>>={};
     let earlyVoice:ReturnType<typeof measureEarlyVoice>|undefined;
     let status: string = brief.status;
@@ -398,8 +439,7 @@ function main() {
             let native = request;
             if (id === 's01' && object(request.analysis ?? {}, 'S01 analysis').approval == null) {
               const requestPath = snapshot(request, '');
-              const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, requestPath,
-                '--review-preview'], {encoding: 'utf8', windowsHide: true, timeout: 30_000});
+              const result = executeChild(['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, requestPath,'--review-preview'],30_000);
               requireValid(result.status === 0 && !result.error, result.stderr || result.error?.message || 'S01 review preview failed');
               const preview = object(JSON.parse(result.stdout), 'Native semantic preview');
               save('s01-review-preview.json', preview);
@@ -422,8 +462,7 @@ function main() {
               const identity=scope===undefined?fingerprint:sha256(canonical({fingerprint,body}));
               const executorRun = 'r101-' + runId + '-' + id + '-' + identity.slice(0, 24) + suffix;
               const nativeStart=performance.now();
-              const run = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, requestPath, executorRun],
-                {encoding: 'utf8', windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024});
+              const run = executeChild(['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', cli, requestPath, executorRun],600_000);
               let report:Record<string,Json>={};
               try{if(run.stdout?.trim())report=object(JSON.parse(run.stdout),'Executor report');}
               catch{report={issue:'Native executor returned incomplete or invalid JSON'};}
@@ -568,7 +607,20 @@ function main() {
         'Review and format changes never authorize automatic creative retry']};
     save('plan.json', plan);
     save('feedback.json', feedback);
-    console.log(encode(feedback).trimEnd());
+    const summary={version:'PRODUCTION-SUMMARY-1.0',runId,policy,status,productionReady:false,
+      humanPlaybackApproved:autonomous?false:undefined,creativeIssue,creativeReviewFingerprint:creative?.fingerprint,
+      completedTasks:completed.map(({id,reused})=>({id,reused})),
+      blockers:engineeringIssues.map(({task,gate,issue})=>({task,gate,issue:issue.slice(0,400)})),
+      parity:creativeParity?.status,localDelivery,elapsedSeconds:feedback.execution.elapsedSeconds,
+      coordinatorCacheHits:feedback.execution.coordinatorCacheHits,
+      checkpoint:fromOutput(checkpoint),feedback:fromOutput(join(dir,'feedback.json')),metrics:fromOutput(join(dir,'context-metrics.json'))};
+    const full=encode(feedback).trimEnd(), short=encode(summary).trimEnd();
+    const byteCount=(value:string)=>Buffer.byteLength(value+'\n');
+    save('context-metrics.json',{coordinatorChildCalls,childOutputBytes,contextBytes:{full:byteCount(full),compact:byteCount(short),
+      emitted:byteCount(compact?short:full)},coordinatorCacheHits:summary.coordinatorCacheHits,
+      runtimeSeconds:summary.elapsedSeconds,codexToolCalls:'NOT_MEASURED',subagentInvocations:'NOT_MEASURED',
+      tokens:'NOT_MEASURED',quota:'NOT_MEASURED'});
+    console.log(compact?short:full);
   } finally {
     rmSync(lock);
   }

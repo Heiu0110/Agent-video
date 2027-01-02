@@ -116,3 +116,13 @@ Use AUTONOMOUS_PRODUCTION for an ordinary Owner request for a complete video. EN
 CLI commands use the existing production:run entry point. Supply --scope and --intake for preview. Supply --scope, --intake, --preview-receipt and --self-review for authorize and run. The run positionals are run ID, SPP, requests JSON (use {} for no late bindings) and authorization receipt JSON. Save the output of authorize as the receipt, using the direct Node CLI or npm silent mode for plain JSON.
 
 Final output remains REVIEW_CANDIDATE with humanPlaybackApproved false and productionReady false. Deliver a checksum-verified MP4 to output/Kho Video/<channel>/<runId>.mp4 after native technical QA and complete rendered parity. An identical destination is idempotent; a conflicting destination blocks. Work files and evidence stay under the existing native locations. No external publication is performed.
+
+## R11.6c · Compact Coordinator context
+
+For routine Master calls, append --compact to plan, preview or run. The switch only changes console presentation. plan retains policy, readiness, graph and creative fingerprint. preview retains the locator, digest and fingerprint. run returns status, blockers, parity, delivery, cache count and links. The verified checkpoints, full PFR, decisions and QA remain unchanged on disk. Omit the switch if exact review evidence must be presented to a human.
+
+Use production:run -- context <run-id> --task=<task-id> to obtain a small task packet from the current checkpoint. It verifies only the task's direct upstream artifacts and their native handoff gates. The result is a read-only snapshot, not authorization or proof that the current request is fresh. Regular run still verifies the current authorization and dependencies before reuse. Master adds only the selected authored excerpt or creative assignment. Give each delegated invocation a separate directory below the suggested scratch path. Keep the existing concurrency limit and Master-only state updates.
+
+Before searching generated output, select the case, task and named evidence file. Avoid grepping raw render props or media assets, or copying whole manifests into a task prompt. Use CLI diagnostics for checksums, timing, files, technical QA and render work. Delegate only independent creative work that benefits from separate interpretation.
+
+context-metrics.json records UTF-8 JSON bytes (including newline), direct Coordinator child calls and captured child output bytes, checkpoint hits and local runtime. These do not include subprocess descendants, Codex transport, tokenization or billing. External tool calls, global subagent invocations, tokens and quota remain NOT_MEASURED without reliable telemetry.

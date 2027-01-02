@@ -25,6 +25,11 @@ Chỉ đưa Canonical Script vào S01. Creative direction của SPP được Mas
 
 Khi có lợi, Master gọi native subagent với tối đa hai task đồng thời. Nêu task ID, role, objective, input refs, dependency pins, context, vùng file cho phép, output, tiêu chí nghiệm thu và retry budget. Mỗi task dùng scratch riêng. Master kiểm tra output trước khi tích hợp và là bên duy nhất cập nhật workspace production, checkpoint hoặc approved artifact. Runtime TypeScript không tự gọi native delegation.
 
+## R11.6c · Context gọn theo task
+
+Dùng --compact cho plan, preview và run thường lệ. Đọc đúng mục hoặc receipt được trỏ tới khi cần điều tra, tránh nạp toàn bộ props, manifest hoặc log có dữ liệu media. Đọc lại Skill khi phạm vi thay đổi hoặc cần làm rõ contract. Tiếp tục cùng run ID và giữ các bước xác minh hiện có.
+
+Khi thực sự cần phân công, lấy gói pin bằng production:run -- context <run-id> --task=<task-id>, rồi bổ sung đúng excerpt, nhiệm vụ và tiêu chí nghiệm thu. Chỉ giao việc sáng tạo độc lập; Master dùng CLI cho các phép tính, checksum, cache, render và QA. Giữ tối đa hai native subagent, scratch riêng từng lượt, và chỉ Master tích hợp hoặc ghi checkpoint. Báo số byte và cache đã đo, không quy đổi sang token/quota. [Hợp đồng Coordinator](../../../docs/orchestration.md#r116c--compact-coordinator-context).
 ## Chạy fixture trên Windows Local
 
 Kiểm tra script `orchestrator:fixture` trong [package.json](../../../package.json). Chạy trong PowerShell tại gốc repo. Bỏ run ID để CLI cấp UUID cho một run mới.
